@@ -1,0 +1,431 @@
+#!/home/user/miniforge3/envs/samapi/bin/python
+# -*- coding: utf-8 -*-
+
+"""
+Fetch Control Wells Tool
+Finds negative and positive control wells within the same plates as perturbations
+Supports distance-based ranking and filtering for 384-well plates
+"""
+
+import argparse
+import sys
+import json
+import os
+import polars as pl
+import re
+
+def get_script_dir():
+    """Get the directory containing this script"""
+    return os.path.dirname(os.path.abspath(__file__))
+
+def load_profile_data(plate_type=None):
+    """Load JUMP profile data from appropriate parquet file based on plate_type"""
+    script_dir = get_script_dir()
+    data_dir = os.path.join(script_dir, "..", "data")
+    
+    data_dir = "/home/user/Documents/JUMPDiscovery/Batch_Corrected_JUMP_Features"
+    
+    if plate_type == "crispr":  # CRISPR data
+        profile_path = os.path.join(data_dir, "profiles_wellpos_cc_var_mad_outlier_featselect_sphering_harmony_PCA_corrected_crispr.parquet")
+    else:  # ORF data or default
+        profile_path = os.path.join(data_dir, "profiles_wellpos_cc_var_mad_outlier_featselect_sphering_harmony_orf.parquet")
+    
+    try:
+        if not os.path.exists(profile_path):
+            print(f"Error: Profile file not found at {profile_path}")
+            sys.exit(1)
+        
+        profile = pl.scan_parquet(profile_path)
+        profile_df = profile.collect()
+        return profile_df
+    except Exception as e:
+        print(f"Error loading profile data: {e}")
+        sys.exit(1)
+
+def parse_well_position(well):
+    """Parse well position (e.g., 'A06') into row and column indices"""
+    if not well or len(well) < 2:
+        return None, None
+    
+    match = re.match(r'([A-Z])(\d+)', well.upper())
+    if not match:
+        return None, None
+    
+    row_letter, col_num = match.groups()
+    row = ord(row_letter) - ord('A')  # A=0, B=1, etc.
+    col = int(col_num) - 1  # 1-based to 0-based
+    
+    return row, col
+
+def calculate_well_distance(well1, well2):
+    """
+    Calculate prioritized distance between two wells in a 384-well plate
+    Prioritizes same row, then considers both row and column differences
+    """
+    row1, col1 = parse_well_position(well1)
+    row2, col2 = parse_well_position(well2)
+    
+    if None in [row1, col1, row2, col2]:
+        return float('inf')  # Invalid well positions
+    
+    row_diff = abs(row1 - row2)
+    col_diff = abs(col1 - col2)
+    
+    # Prioritize wells in the same row (row_diff = 0)
+    # Then prioritize closer column numbers
+    # Use a weighted system: row differences are more costly than column differences
+    row_weight = 10  # Make row differences much more significant
+    col_weight = 1
+    
+    # Calculate weighted distance
+    weighted_distance = (row_weight * row_diff) + (col_weight * col_diff)
+    
+    return weighted_distance
+
+def get_control_wells(profile_df, plates, control_type="negcon", query_well=None, max_wells=None):
+    """Get control wells from specified plates using the notebook approach"""
+    try:
+        from broad_babel.query import get_mapper
+        
+        # First get all data from the specified plates (following notebook approach)
+        plate_data = profile_df.filter(pl.col("Metadata_Plate").is_in(plates))
+        
+        if plate_data.height == 0:
+            return []
+        
+        # Get all unique JCP IDs from these plates
+        all_jcp_ids = plate_data.select(pl.col("Metadata_JCP2022")).unique().to_series().to_list()
+        
+        if not all_jcp_ids:
+            return []
+        
+        # Use broad_babel to map JCP IDs to pert_types
+        jcp_to_pert_type = get_mapper(
+            tuple(all_jcp_ids), 
+            input_column="JCP2022", 
+            output_columns="JCP2022,pert_type"
+        )
+        
+        # Filter plate data for control wells using the mapping (like in notebook)
+        if control_type == "both":
+            # Get both negative and positive controls
+            control_wells = plate_data.filter(
+                pl.col("Metadata_JCP2022").map_elements(
+                    lambda x: jcp_to_pert_type.get(x, "") in ["negcon", "poscon"], 
+                    return_dtype=pl.Boolean
+                )
+            )
+        else:
+            # Get specific control type
+            control_wells = plate_data.filter(
+                pl.col("Metadata_JCP2022").map_elements(
+                    lambda x: jcp_to_pert_type.get(x, "") == control_type, 
+                    return_dtype=pl.Boolean
+                )
+            )
+        
+        if control_wells.height == 0:
+            return []
+        
+        results = []
+        for row in control_wells.iter_rows():
+            # Find the metadata columns
+            columns = control_wells.columns
+            jcp_idx = columns.index("Metadata_JCP2022")
+            plate_idx = columns.index("Metadata_Plate")
+            well_idx = columns.index("Metadata_Well")
+            source_idx = columns.index("Metadata_Source") if "Metadata_Source" in columns else None
+            
+            jcp_id = row[jcp_idx]
+            plate = row[plate_idx]
+            well = row[well_idx]
+            source = row[source_idx] if source_idx else "N/A"
+            
+            # Get the actual pert_type for this specific JCP ID
+            actual_pert_type = jcp_to_pert_type.get(jcp_id, "unknown")
+            
+            # Create result in same format as gene_to_jump
+            # [gene, jcp_id, plate_type, ncbi_gene_id, pert_type, plate, well, source]
+            result = [
+                f"{actual_pert_type.upper()}_CONTROL",  # gene (use actual type, not requested type)
+                jcp_id,                                 # jcp_id
+                "control",                              # plate_type
+                "N/A",                                 # ncbi_gene_id
+                actual_pert_type,                      # pert_type (use actual type)
+                plate,                                 # plate
+                well,                                  # well
+                source                                 # source
+            ]
+            
+            # Calculate distance if query well provided
+            if query_well:
+                distance = calculate_well_distance(well, query_well)
+                result.append(distance)
+            
+            results.append(result)
+        
+        # Sort by control type first (negcon before poscon), then by distance
+        if query_well:
+            # Sort by: (control_type_priority, distance)
+            # negcon = 0, poscon = 1 (so negcon comes first)
+            results.sort(key=lambda x: (0 if x[4] == "negcon" else 1, x[-1]))  
+            # Remove distance from results after sorting
+            results = [result[:-1] for result in results]
+        else:
+            # Sort by control type only
+            results.sort(key=lambda x: (0 if x[4] == "negcon" else 1))
+        
+        # Limit number of wells if specified
+        if max_wells and len(results) > max_wells:
+            results = results[:max_wells]
+        
+        return results
+        
+    except ImportError:
+        print("Error: broad_babel not installed. Install with: pip install broad_babel")
+        sys.exit(1)
+    except Exception as e:
+        print(f"Error getting control wells: {e}")
+        return []
+
+def get_plates_from_file(jsonl_file):
+    """Extract unique plates from a gene_to_jump results file"""
+    plates = set()
+    try:
+        with open(jsonl_file, 'r') as f:
+            for line in f:
+                data = json.loads(line.strip())
+                if data.get('plate') and data['plate'] != 'N/A':
+                    plates.add(data['plate'])
+    except Exception as e:
+        print(f"Error reading results file {jsonl_file}: {e}")
+        sys.exit(1)
+    
+    return list(plates)
+
+def format_table_output(control_info_list):
+    """Format as table output (same as gene_to_jump)"""
+    if not control_info_list:
+        return "No results found"
+    
+    # Create simple table
+    headers = ["Gene", "JCP_ID", "Plate", "Well", "Source", "Pert_Type", "Plate_Type", "NCBI_ID"]
+    
+    # Calculate column widths
+    col_widths = [len(h) for h in headers]
+    for info in control_info_list:
+        # Reorder to match headers: Gene, JCP_ID, Plate, Well, Source, Pert_Type, Plate_Type, NCBI_ID
+        row_order = [0, 1, 5, 6, 7, 4, 2, 3]  # indices for reordering
+        for i, idx in enumerate(row_order):
+            if i < len(col_widths) and idx < len(info):
+                val = info[idx] if info[idx] else "N/A"
+                col_widths[i] = max(col_widths[i], len(str(val)))
+    
+    # Format header
+    header_row = " | ".join(h.ljust(w) for h, w in zip(headers, col_widths))
+    separator = "-+-".join("-" * w for w in col_widths)
+    
+    # Format rows
+    rows = []
+    for info in control_info_list:
+        # Reorder data to match headers
+        row_order = [0, 1, 5, 6, 7, 4, 2, 3]
+        row_data = []
+        for idx in row_order:
+            val = info[idx] if idx < len(info) and info[idx] else "N/A"
+            row_data.append(str(val))
+        
+        row = " | ".join(d.ljust(w) for d, w in zip(row_data, col_widths))
+        rows.append(row)
+    
+    return "\n".join([header_row, separator] + rows)
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Fetch control wells from the same plates as perturbations",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  fetch_control --plates "BR00123456,BR00123457"
+  fetch_control --plates "BR00123456" --control-type poscon
+  fetch_control --plates "BR00123456" --control-type both
+  fetch_control --results results.jsonl --max-wells 10
+  fetch_control --plates "BR00123456" --query-well A06 --max-wells 5 --control-type both
+  fetch_control --results results.jsonl --output controls.jsonl
+        """
+    )
+    
+    # Input options
+    parser.add_argument("--plates", type=str, help="Plate IDs to search for controls as comma-separated list (e.g., 'BR00123615,BR00123616')")
+    parser.add_argument("--results", "-r", help="Gene results JSON Lines file to extract plates from")
+    
+    # Control options
+    parser.add_argument("--control-type", "-c", choices=["negcon", "poscon", "both"], 
+                       default="negcon", help="Type of control wells to fetch (negcon, poscon, or both)")
+    parser.add_argument("--plate-type", "-p", choices=["crispr", "orf"],
+                       help="Plate type (auto-detected from plates if not specified)")
+    
+    # Filtering options
+    parser.add_argument("--query-well", "-q", help="Reference well for distance ranking (e.g., A06)")
+    parser.add_argument("--max-wells", "-m", type=int, 
+                       help="Maximum number of control wells to return")
+    
+    # Output options
+    parser.add_argument("--output", "-o", help="Output file for JSON Lines format (if not specified, prints table to console)")
+    parser.add_argument("--verbose", "-v", action="store_true", help="Verbose output")
+    
+    args = parser.parse_args()
+    
+    # Validate input
+    if not args.plates and not args.results:
+        print("Must specify either --plates or --results")
+        parser.print_help()
+        sys.exit(1)
+    
+    # Get plates
+    plates = []
+    if args.results:
+        if args.verbose:
+            print(f"Extracting plates from {args.results}")
+        plates.extend(get_plates_from_file(args.results))
+    
+    if args.plates:
+        plate_list = [plate.strip() for plate in args.plates.split(',') if plate.strip()]
+        plates.extend(plate_list)
+    
+    plates = list(set(plates))  # Remove duplicates
+    
+    if not plates:
+        print("No plates found")
+        sys.exit(1)
+    
+    # Display configuration
+    if args.verbose:
+        print(f"Control Wells Fetcher")
+        print(f"   Plates: {', '.join(plates)}")
+        print(f"   Control Type: {args.control_type}")
+        if args.query_well:
+            print(f"   Query Well: {args.query_well}")
+        if args.max_wells:
+            print(f"   Max Wells: {args.max_wells}")
+        if args.output:
+            print(f"   Output: {args.output} (JSON Lines)")
+        else:
+            print(f"   Output: Console (Table)")
+        print("")
+    
+    # Process plates from both CRISPR and ORF datasets
+    all_control_results = []
+    
+    if args.plate_type:
+        # User specified plate type, only check that one
+        datasets_to_check = [args.plate_type]
+    else:
+        # Auto-detect: check both CRISPR and ORF datasets
+        datasets_to_check = ["crispr", "orf"]
+    
+    for dataset_type in datasets_to_check:
+        try:
+            if args.verbose:
+                print(f"Checking {dataset_type.upper()} dataset...")
+            
+            # Load the dataset
+            profile_df = load_profile_data(dataset_type)
+            dataset_plates = set(profile_df.select(pl.col("Metadata_Plate")).unique().to_series().to_list())
+            plates_in_dataset = set(plates).intersection(dataset_plates)
+            
+            if plates_in_dataset:
+                if args.verbose:
+                    print(f"   Found {dataset_type.upper()} plates: {', '.join(plates_in_dataset)}")
+                
+                # Get control wells from this dataset
+                if args.verbose:
+                    print(f"   Finding {args.control_type} control wells in {dataset_type.upper()}...")
+                
+                control_results = get_control_wells(
+                    profile_df, list(plates_in_dataset), args.control_type, 
+                    args.query_well, None  # Don't limit here, we'll limit at the end
+                )
+                
+                all_control_results.extend(control_results)
+                
+                if args.verbose:
+                    print(f"   Found {len(control_results)} {args.control_type} controls in {dataset_type.upper()}")
+            else:
+                if args.verbose:
+                    print(f"   No plates found in {dataset_type.upper()} dataset")
+                    
+        except Exception as e:
+            if args.verbose:
+                print(f"   Error loading {dataset_type.upper()} dataset: {e}")
+    
+    # Sort all results by control type first, then by plate ID, then by well ID
+    if args.query_well and all_control_results:
+        # Re-calculate distances for combined results
+        for result in all_control_results:
+            well = result[6]  # well position
+            distance = calculate_well_distance(well, args.query_well)
+            result.append(distance)
+        
+        # Sort by: (control_type_priority, distance)
+        all_control_results.sort(key=lambda x: (0 if x[4] == "negcon" else 1, x[-1]))
+        
+        # Remove distance from results after sorting
+        all_control_results = [result[:-1] for result in all_control_results]
+    else:
+        # Sort by control type, then plate ID, then well ID
+        def sort_key(x):
+            control_type_priority = 0 if x[4] == "negcon" else 1
+            plate_id = x[5]  # plate
+            well_id = x[6]   # well
+            return (control_type_priority, plate_id, well_id)
+        
+        all_control_results.sort(key=sort_key)
+    
+    # Apply max_wells limit to combined results
+    if args.max_wells and len(all_control_results) > args.max_wells:
+        all_control_results = all_control_results[:args.max_wells]
+    
+    control_results = all_control_results
+    
+    if not control_results:
+        print(f"No {args.control_type} control wells found in specified plates")
+        sys.exit(0)
+    
+    # Initialize output file if specified
+    output_file = None
+    if args.output:
+        try:
+            output_file = open(args.output, 'w')
+        except Exception as e:
+            print(f"Error opening output file {args.output}: {e}")
+            sys.exit(1)
+    
+    # Output results
+    if output_file:
+        # Write JSON Lines
+        for info in control_results:
+            result = {
+                "gene": info[0] if len(info) > 0 else "N/A",
+                "jcp_id": info[1] if len(info) > 1 else "N/A",
+                "plate_type": info[2] if len(info) > 2 else "N/A",
+                "ncbi_gene_id": info[3] if len(info) > 3 else "N/A",
+                "pert_type": info[4] if len(info) > 4 else "N/A",
+                "plate": info[5] if len(info) > 5 else "N/A",
+                "well": info[6] if len(info) > 6 else "N/A",
+                "source": info[7] if len(info) > 7 else "N/A"
+            }
+            output_file.write(json.dumps(result) + '\n')
+        
+        output_file.close()
+        if args.verbose:
+            print(f"{len(control_results)} control wells written to {args.output}")
+    else:
+        # Display table to console
+        table_result = format_table_output(control_results)
+        print(table_result)
+        if args.verbose:
+            print(f"\nFound {len(control_results)} {args.control_type} control wells")
+
+if __name__ == "__main__":
+    main()

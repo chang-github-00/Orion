@@ -1,0 +1,193 @@
+tools:
+  get_images:
+    signature: |
+      get_images [--coordinates <coordinates>] [--channels <channels>] [--correction <correction>] [--sites <sites>] [--max-images <max_images>] [--output-dir <output_dir>]
+    docstring: >
+      Retrieves Cell Painting images from the JUMP dataset using gene names or plate/well coordinates.
+      
+      Fetches high-content Cell Painting images from JUMP-CP Consortium dataset with CRISPR/ORF perturbations.
+      Supports fast batch processing, multiple channels (DNA, ER, AGP, Mito, RNA, Brightfield), and all 9 sites.
+      Handles missing images gracefully and exports as TIFF files with proper naming.
+      If you encounter download issues, try again as the server may have temporary parallel download limits.
+    arguments:
+      - name: coordinates
+        type: string
+        description: "Direct coordinates as comma-separated values: plate,well (e.g., 'BR00123615,K22') or legacy format: source,batch,plate,well (e.g., 'source_4,batch_1,BR00123615,K22')"
+        required: false
+        argument_format: "--coordinates {{value}}"
+      - name: channels
+        type: string
+        description: "Image channels to retrieve (default: DNA). Multiple channels can be specified as a comma-separated list (e.g., 'DNA,ER,AGP')."
+        required: false
+        argument_format: "--channels {{value}}"
+      - name: correction
+        type: string
+        enum: ["Orig", "Illum"]
+        description: "Image correction type: Orig (original) or Illum (illumination corrected) (default: Illum, always use Illum for analysis if you want to compare intensities across images)"
+        required: false
+        argument_format: "--correction {{value}}"
+      - name: sites
+        type: string
+        description: "Site numbers to retrieve as comma-separated list (1-9). Default: all sites (e.g., '1,2,3')"
+        required: false
+        argument_format: "--sites {{value}}"
+      - name: max_images
+        type: integer
+        description: "Maximum number of image locations to retrieve, maximum download limit is 6 images each time."
+        required: false
+        argument_format: "--max-images {{value}}"
+      - name: output_dir
+        type: string
+        description: "Directory to save retrieved images as TIFF files"
+        required: false
+        argument_format: "--output-dir {{value}}"
+
+  gene_to_jump:
+    signature: |
+      gene_to_jump [<genes>] [--file <file>] [--output <output>]
+    docstring: >
+      Maps gene names to JUMP dataset IDs, plate/well locations, and metadata.
+      
+      Uses broad_babel to query gene information and retrieves corresponding plate/well coordinates
+      from JUMP CRISPR and ORF datasets. Outputs table format or JSON Lines for downstream processing.
+    arguments:
+      - name: genes
+        type: string
+        description: "Gene names to map as comma-separated list (e.g., 'SERPINE1,BRCA1')"
+        required: false
+        argument_format: "{{value}}"
+      - name: file
+        type: string
+        description: "File containing gene names (one per line)"
+        required: false
+        argument_format: "--file {{value}}"
+      - name: output
+        type: string
+        description: "Output file for JSON Lines format (if not specified, prints table to console)"
+        required: false
+        argument_format: "--output {{value}}"
+
+  fetch_control:
+    signature: |
+      fetch_control [--plates <plates>] [--results <results>] [--control-type <control_type>] [--plate-type <plate_type>] [--query-well <query_well>] [--max-wells <max_wells>] [--output <output>]
+    docstring: >
+      Fetches negative and positive control wells from the same plates as perturbations.
+      
+      Finds control wells (negcon/poscon) within specified plates, with optional distance-based ranking
+      from a query well. Supports both CRISPR and ORF datasets with automatic plate type detection.
+    arguments:
+      - name: plates
+        type: string
+        description: "Plate IDs to search for controls as comma-separated list (e.g., 'BR00123615,BR00123616')"
+        required: false
+        argument_format: "--plates {{value}}"
+      - name: results
+        type: string
+        description: "Gene results JSON Lines file to extract plates from"
+        required: false
+        argument_format: "--results {{value}}"
+      - name: control_type
+        type: string
+        enum: ["negcon", "poscon", "both"]
+        description: "Type of control wells to fetch (default: negcon)"
+        required: false
+        argument_format: "--control-type {{value}}"
+      - name: plate_type
+        type: string
+        enum: ["crispr", "orf"]
+        description: "Plate type (auto-detected if not specified)"
+        required: false
+        argument_format: "--plate-type {{value}}"
+      - name: query_well
+        type: string
+        description: "Reference well for distance ranking (e.g., A06)"
+        required: false
+        argument_format: "--query-well {{value}}"
+      - name: max_wells
+        type: integer
+        description: "Maximum number of control wells to return"
+        required: false
+        argument_format: "--max-wells {{value}}"
+      - name: output
+        type: string
+        description: "Output file for JSON Lines format (if not specified, prints table to console)"
+        required: false
+        argument_format: "--output {{value}}"
+
+  # get_images_overview:
+  #   signature: |
+  #     get_images_overview [--gene <gene>] [--coordinates <coordinates>] [--file <file>] [--sites <sites>] [--max-images <max_images>] [--output-dir <output_dir>]
+  #   docstring: >
+  #     Retrieves overview images from JUMP dataset with all channels pre-stacked into smaller files.
+      
+  #     Downloads overview images from phenaid.ardigen.com that combine all imaging channels into single 
+  #     smaller JPEG files (~200-300KB each). Provides same functionality as get_images but with 
+  #     faster downloads and reduced storage requirements.
+  #   arguments:
+  #     - name: gene
+  #       type: string
+  #       description: "Gene name to retrieve overview images for (e.g., BRCA1, SERPINE1, MYT1)"
+  #       required: false
+  #       argument_format: "--gene {{value}}"
+  #     - name: coordinates
+  #       type: string
+  #       description: "Direct coordinates as comma-separated values: plate,well (e.g., 'BR00123615,K22') or legacy format: source,batch,plate,well (e.g., 'source_4,batch_1,BR00123615,K22')"
+  #       required: false
+  #       argument_format: "--coordinates {{value}}"
+  #     - name: file
+  #       type: string
+  #       description: "Path to JSON Lines file containing multiple plate/well entries for batch processing"
+  #       required: false
+  #       argument_format: "--file {{value}}"
+  #     - name: sites
+  #       type: string
+  #       description: "Site numbers to retrieve as comma-separated list (1-9). Default: all sites (e.g., '1,2,3')"
+  #       required: false
+  #       argument_format: "--sites {{value}}"
+  #     - name: max_images
+  #       type: integer
+  #       description: "Maximum number of image locations to retrieve (useful for testing)"
+  #       required: false
+  #       argument_format: "--max-images {{value}}"
+  #     - name: output_dir
+  #       type: string
+  #       description: "Directory to save retrieved overview images as JPEG files"
+  #       required: false
+  #       argument_format: "--output-dir {{value}}"
+
+  jump_to_gene:
+    signature: |
+      jump_to_gene [--jcp-ids <jcp_ids>] [--coordinates <coordinates>] [--file <file>] [--plate-type <plate_type>] [--output <output>]
+    docstring: >
+      Maps JUMP IDs, JCP IDs, or plate/well coordinates back to gene names using broad_babel.
+      
+      Reverse lookup tool that takes JCP identifiers or plate/well coordinates and returns 
+      the corresponding gene names and metadata. Supports both CRISPR and ORF datasets with 
+      flexible input formats including batch processing from files.
+    arguments:
+      - name: jcp_ids
+        type: string
+        description: "JCP IDs as comma-separated list (e.g., 'JCP2022_012345,JCP2022_067890')"
+        required: false
+        argument_format: "--jcp-ids {{value}}"
+      - name: coordinates
+        type: string
+        description: "Plate/well coordinates as comma-separated: plate,well (e.g., 'BR00123615,K22') or legacy format: plate,well,source (e.g., 'BR00123615,K22,source_4')"
+        required: false
+        argument_format: "--coordinates {{value}}"
+      - name: file
+        type: string
+        description: "File with JCP IDs or coordinates (one per line) for batch processing"
+        required: false
+        argument_format: "--file {{value}}"
+      - name: plate_type
+        type: string
+        enum: ["crispr", "orf"]
+        description: "Plate type for coordinate lookup (auto-detect if not specified)"
+        required: false
+        argument_format: "--plate-type {{value}}"
+      - name: output
+        type: string
+        description: "Output file for JSON Lines format (if not specified, prints table to console)"
+        required: false
+        argument_format: "--output {{value}}"

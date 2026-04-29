@@ -1,0 +1,55 @@
+#!/bin/bash
+#
+# Launch a MicroVQA evaluation via run_orion_microvqa.py.
+
+set -e
+
+# Load defaults from .env (HOST_VM_FILE, VM_USER, VM_PASSWORD, GITHUB_API_KEY, ...)
+if [ -f .env ]; then
+    set -a
+    source .env
+    set +a
+fi
+
+# ---------------------------------------------------------------------------
+# Resume / output
+# ---------------------------------------------------------------------------
+export RESUME_MODE="true"
+export RESUME_OUTPUT_DIR="/Users/machang/Documents/research-work/CellMMAgent/results/MicroVQA_1_9"
+
+# ---------------------------------------------------------------------------
+# Agent YAML config (lives under Orion/config/)
+# ---------------------------------------------------------------------------
+export CONFIG_FILE="vmware_microvqa.yaml"
+
+# ---------------------------------------------------------------------------
+# Benchmark split (MicroVQA: "test")
+# ---------------------------------------------------------------------------
+export BENCHMARK="test"
+
+# ---------------------------------------------------------------------------
+# Screen resolution (passed both to DesktopEnv and to set_guest_resolution)
+# ---------------------------------------------------------------------------
+export SCREEN_WIDTH="1200"
+export SCREEN_HEIGHT="800"
+
+# ---------------------------------------------------------------------------
+# VM / host paths (typically inherited from .env; shown here for reference)
+# ---------------------------------------------------------------------------
+export HOST_VM_FILE="/Users/machang/Documents/research-work/CellMMAgent/Clean_VM_Setup/Ubuntu-arm/Ubuntu.vmx"
+export VM_WORKING_DIR="/home/user/Documents/WorkingDir"
+export VM_USER="user"
+export VM_PASSWORD="password"
+export ENV_NAME="python39"
+
+echo "RESUME_MODE         = $RESUME_MODE"
+echo "RESUME_OUTPUT_DIR   = $RESUME_OUTPUT_DIR"
+echo "CONFIG_FILE         = $CONFIG_FILE"
+echo "BENCHMARK           = $BENCHMARK"
+echo "SCREEN              = ${SCREEN_WIDTH}x${SCREEN_HEIGHT}"
+echo "HOST_VM_FILE        = $HOST_VM_FILE"
+
+python -m sweagent.run.run_orion_microvqa
+
+echo
+echo "Script execution completed!"

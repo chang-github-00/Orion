@@ -1,0 +1,21 @@
+tools:
+  qupath:
+    signature: "[GUI] qupath <instruction> <mode> <project_path> <image_name>"
+    docstring: "GUI-based QuPath subagent that can interactively analyze pathology images, perform cell detection and classification, create annotations, and execute image analysis workflows through the graphical interface. The subagent understands natural language instructions for image analysis, cell classification, and measurement tasks."
+    arguments:
+      - name: instruction
+        type: string
+        description: "Natural language instruction for the GUI subagent describing what task to perform (e.g., 'analyze cancerous cells and tune classifier parameters', 'detect cells and create annotations', 'measure tissue areas and export results'). You could also give hints on mouse actions and keyboard shortcuts to use, and important parameters."
+        required: true
+      - name: mode
+        type: string
+        description: "whether to 'continue' the previous QuPath session or 'new' to start a new session. If the last session was killed unexpectedly, choose 'new'."
+        required: true
+      - name: project_path
+        type: string
+        description: "path to the QuPath project file (.qpproj) to open"
+        required: false
+      - name: image_name
+        type: string
+        description: "specific image name to open within the project"
+        required: false

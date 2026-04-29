@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+import sys
+import json
+import socket
+import struct
+import base64
+import io
+from PIL import Image
+
+def read_and_downsample_tif(file_path, max_size=(400, 300)):
+    """
+    Read TIFF image and downsample to 480p while maintaining aspect ratio
+    """
+    image = Image.open(file_path)
+    
+    # Convert to RGB if needed
+    if image.mode != 'RGB':
+        image = image.convert('RGB')
+    
+    # Calculate new size maintaining aspect ratio
+    original_width, original_height = image.size
+    max_width, max_height = max_size
+    
+    # Calculate scaling factor
+    width_ratio = max_width / original_width
+    height_ratio = max_height / original_height
+    scale_factor = min(width_ratio, height_ratio, 1.0)  # Don't upscale
+    
+    # Calculate new dimensions
+    new_width = int(original_width * scale_factor)
+    new_height = int(original_height * scale_factor)
+    
+    # Resize image using high-quality resampling
+    if scale_factor < 1.0:
+        image = image.resize((new_width, new_height), Image.Resampling.LANCZOS)
+        print(f"Downsampled from {original_width}x{original_height} to {new_width}x{new_height}")
+    else:
+        print(f"Image already within 480p bounds: {original_width}x{original_height}")
+
+    return image
+
+def image_to_base64(image, format='JPEG', quality=85):
+    """
+    Convert PIL image to base64
+    """
+    buffer = io.BytesIO()
+    image.save(buffer, format=format, quality=quality, optimize=True)
+    image_base64 = base64.b64encode(buffer.getvalue()).decode('utf-8')
+    return image_base64
+
+def send_napari_command(code, host='localhost', port=12345):
+    """Send Python code to napari service for execution and get response"""
+    try:
+        client_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        client_socket.settimeout(10)  # Add timeout
+        client_socket.connect((host, port))
+        
+        command = {
+            "type": "execute_python",
+            "code": code
+        }
+        
+        message = json.dumps(command).encode('utf-8')
+        message_length = len(message)
+        
+        # Send command
+        client_socket.send(struct.pack('!I', message_length))
+        client_socket.send(message)
+        
+        print(f"✓ Command sent to napari service")
+        
+        try:
+            response = client_socket.recv(4096).decode('utf-8')
+            
+            try: 
+                json_response = json.loads(response)
+                # print(f"Response: {json_response}")
+                output = json_response.get("output", "")
+                if json_response.get("screenshot") is not None:
+                    screenshot_data_path = json_response["screenshot"]
+                    image = read_and_downsample_tif(screenshot_data_path)
+                    image_base64 = image_to_base64(image)
+                    
+                    # Print the base64 image data in Markdown format
+                    print(f"![{screenshot_data_path}](data:image/jpeg;base64,{image_base64})\n\nPrinted output {output}---\n\n*I must analyze this image and precisely write down my observation based on the figure in the next step.*")
+            except Exception as e:
+                print(f"⚠️  Error processing figure: {e}")
+        except Exception as e:
+            print(f"⚠️  Error receiving response: {e}")
+        client_socket.close()
+        # Return success status
+        return True
+    except Exception as e:
+        print(f"✗ Error connecting to napari service: {e}")
+        return False
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        print("Usage: run_napari_python <python_code>")
+        sys.exit(1)
+    
+    python_code = " ".join(sys.argv[1:])
+    # print(f"Executing: {python_code}")
+    send_napari_command(python_code)

@@ -1,0 +1,18 @@
+tools:
+  image_viewer:
+    signature: "[GUI] image_viewer <image_path> <instruction> <mode>"
+    docstring: "Open an image file using the default system image viewer (xdg-open). This tool is useful for visualizing images that needs to browse details."
+    arguments:
+      - name: image_path
+        type: string
+        description: "Path to the image file to open"
+        required: true
+      - name: instruction
+        type: string
+        description: "Natural language instruction for the image viewer subagent describing what to examine in the image (e.g., 'look for specific patterns', 'examine cell structures', 'identify key features')"
+        required: true
+      - name: mode
+        type: string
+        description: "Session mode - 'continue' to keep previous viewer session. You must use 'new' mode if opening a different image than the last time."
+        required: true
+        default: "new"

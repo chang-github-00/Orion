@@ -1,0 +1,21 @@
+tools:
+  cellprofiler:
+    signature: "[GUI] cellprofiler <instruction> <mode> <image_path> <initial_pipeline_file>"
+    docstring: "Create a GUI-based CellProfiler subagent that can interactively manipulate CellProfiler pipelines, load images, adjust parameters, and execute analysis workflows through the graphical interface. Different from the headless cellprofiler tool, this subagent can deal with scenarios that require a lot of visualization of intermediate results, but it's not efficient for adding a lot of modules. You need to first generate a executable pipeline code that could pass the headless execution, then use this GUI subagent for fine-tuning the pipeline and visualization, and save the debugged file. Use mode='continue' to reuse the previous CellProfiler window across calls (state, loaded images, and pipeline are preserved)."
+    arguments:
+      - name: instruction
+        type: string
+        description: "Natural language instruction for the GUI subagent describing what task to perform (e.g., 'load the images and adjust the threshold values', 'create a new pipeline to segment nuclei', 'modify the measurement parameters'). Also give clear targets for evaluation, e.g. 'The final pipeline should be able to segment nuclei without declumping.'"
+        required: true
+      - name: mode
+        type: string
+        description: "whether to 'continue' the previous CellProfiler session or 'new' to start a new session. If the last session was killed unexpectedly, choose 'new'. On 'continue' the GUI window is kept alive — file list rebuild and CellProfiler launch are skipped so the agent can keep working in the existing window."
+        required: true
+      - name: image_path
+        type: string
+        description: "Path to the directory containing images to be analyzed in CellProfiler (e.g. essential, you need to make every image you want to analyze available in the directory). Only used when mode='new'; on 'continue' the existing file list is preserved."
+        required: true
+      - name: initial_pipeline_file
+        type: string
+        description: "Path to the initial .cppipe pipeline file to load as a starting point (can be an existing pipeline or template). Only used when mode='new'."
+        required: true

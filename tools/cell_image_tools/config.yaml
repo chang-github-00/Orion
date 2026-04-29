@@ -1,0 +1,42 @@
+tools:
+  view_image:
+    signature: "view_image <image_file>"
+    docstring: "view an image file and returns a downsampled image. After viewing, you need to analyze the image and write down your observations in the next step."
+    arguments:
+      - name: image_file
+        type: string
+        description: "the path to the image file to view"
+        required: true
+
+
+  compare_images: 
+  # compare a list of image files in the same window
+    signature: "compare_images <image_file1> <image_file2> <image_file3> ..."
+    docstring: "visualize and compare a list of image files in the same window. After comparing, you need to analyze the images and write down your observations in the next step."
+    arguments:
+      - name: image_files
+        type: list
+        description: "a list of paths to the image files to compare"
+        required: true
+
+  zoom_image:
+    signature: "zoom_image <image_file> <zoom_position_x> <zoom_position_y> <zoom_level>"
+    docstring: "zoom in on an image file at a specified zoom level. After zooming, you need to analyze the image and write down your observations in the next step."
+    arguments:
+      - name: image_file
+        type: string
+        description: "the path to the image file to zoom"
+        required: true
+      - name: zoom_position_x
+        type: integer
+        description: "the x-coordinate of the zoom position (e.g., 0.5 for 50% from the left)"
+        required: true
+      - name: zoom_position_y
+        type: integer
+        description: "the y-coordinate of the zoom position (e.g., 0.5 for 50% from the top)"
+        required: true
+      - name: zoom_level
+        type: integer
+        description: "the level of zoom to apply (e.g., 2 for 2x zoom)"
+        required: true
+  

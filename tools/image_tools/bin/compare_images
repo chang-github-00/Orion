@@ -1,0 +1,277 @@
+#!/usr/bin/env python3
+# compare_images – compare multiple image files side by side in a single merged view
+import base64
+import mimetypes
+import pathlib
+import sys
+import io
+import glob
+from PIL import Image
+
+def read_and_downsample_tif(file_path, max_size=(300, 225)):
+    """
+    Read TIFF image and downsample while maintaining aspect ratio
+    """
+    image = Image.open(file_path)
+    
+    # Convert to RGB if needed
+    if image.mode != 'RGB':
+        image = image.convert('RGB')
+    
+    # Calculate new size maintaining aspect ratio
+    original_width, original_height = image.size
+    max_width, max_height = max_size
+    
+    # Calculate scaling factor
+    width_ratio = max_width / original_width
+    height_ratio = max_height / original_height
+    scale_factor = min(width_ratio, height_ratio, 1.0)  # Don't upscale
+    
+    # Calculate new dimensions
+    new_width = int(original_width * scale_factor)
+    new_height = int(original_height * scale_factor)
+    
+    # Resize image using high-quality resampling
+    if scale_factor < 1.0:
+        image = image.resize((new_width, new_height), Image.Resampling.LANCZOS)
+    
+    return image
+
+def get_images_from_directory(directory_path):
+    """
+    Get all image files from a directory
+    """
+    image_extensions = ['*.png', '*.jpg', '*.jpeg', '*.tif', '*.tiff', '*.webp']
+    image_files = []
+    
+    dir_path = pathlib.Path(directory_path)
+    if not dir_path.exists():
+        raise FileNotFoundError(f"Directory '{directory_path}' does not exist")
+    
+    if not dir_path.is_dir():
+        raise NotADirectoryError(f"'{directory_path}' is not a directory")
+    
+    for extension in image_extensions:
+        pattern = dir_path / extension
+        image_files.extend(glob.glob(str(pattern)))
+        # Also check uppercase extensions
+        pattern = dir_path / extension.upper()
+        image_files.extend(glob.glob(str(pattern)))
+    
+    # Remove duplicates and sort
+    image_files = sorted(list(set(image_files)))
+    
+    if not image_files:
+        raise ValueError(f"No image files found in directory '{directory_path}'")
+    
+    return [pathlib.Path(f) for f in image_files]
+
+def create_comparison_grid(images, labels, padding=2, max_grid_size=(400, 400)):
+    """
+    Create a very tight grid layout of images with minimal white space
+    """
+    num_images = len(images)
+    
+    # Determine grid layout
+    if num_images == 1:
+        cols = 1
+        rows = 1
+    elif num_images == 2:
+        cols = 2
+        rows = 1
+    elif num_images <= 4:
+        cols = 2
+        rows = 2
+    elif num_images <= 6:
+        cols = 3
+        rows = 2
+    else:
+        cols = 3
+        rows = (num_images + 2) // 3
+    
+    # Calculate maximum cell size based on grid dimensions and constraints
+    max_grid_width, max_grid_height = max_grid_size
+    label_height = 15  # Minimal label space
+    
+    # Calculate available space for each cell with minimal padding
+    total_padding_width = (cols - 1) * padding  # Only between cells
+    total_padding_height = (rows - 1) * padding + rows * label_height  # Between cells + labels
+    
+    available_width = max_grid_width - total_padding_width
+    available_height = max_grid_height - total_padding_height
+    
+    cell_width = available_width // cols
+    cell_height = available_height // rows
+    
+    # Ensure minimum viable cell size
+    cell_width = max(cell_width, 40)
+    cell_height = max(cell_height, 30)
+    
+    # Resize all images to fit exactly within cell dimensions
+    uniform_images = []
+    for img in images:
+        # Calculate scaling to fit within cell while maintaining aspect ratio
+        width_ratio = cell_width / img.width
+        height_ratio = cell_height / img.height
+        scale_factor = min(width_ratio, height_ratio)
+        
+        new_width = int(img.width * scale_factor)
+        new_height = int(img.height * scale_factor)
+        
+        resized_img = img.resize((new_width, new_height), Image.Resampling.LANCZOS)
+        
+        # Create uniform cell with exact dimensions - no extra white space
+        uniform_img = Image.new('RGB', (new_width, new_height), 'white')
+        uniform_img.paste(resized_img, (0, 0))
+        uniform_images.append(uniform_img)
+    
+    # Calculate actual grid dimensions with tight packing
+    max_cell_width = max(img.width for img in uniform_images)
+    max_cell_height = max(img.height for img in uniform_images)
+    
+    grid_width = cols * max_cell_width + (cols - 1) * padding
+    grid_height = rows * (max_cell_height + label_height) + (rows - 1) * padding
+    
+    # Create the comparison grid with exact dimensions
+    comparison_image = Image.new('RGB', (grid_width, grid_height), 'white')
+    
+    for i, (img, label) in enumerate(zip(uniform_images, labels)):
+        if i >= rows * cols:
+            break
+            
+        row = i // cols
+        col = i % cols
+        
+        # Calculate position with tight packing
+        x = col * (max_cell_width + padding)
+        y = row * (max_cell_height + label_height + padding)
+        
+        # Center the image in its allocated space
+        x_offset = (max_cell_width - img.width) // 2
+        y_offset = 0  # No vertical centering for tighter layout
+        
+        # Paste the image
+        comparison_image.paste(img, (x + x_offset, y + y_offset))
+        
+        # Add compact label
+        try:
+            from PIL import ImageDraw, ImageFont
+            draw = ImageDraw.Draw(comparison_image)
+            
+            # Use very small font for compact layout
+            try:
+                font = ImageFont.truetype("/System/Library/Fonts/Arial.ttf", 10)
+            except:
+                font = ImageFont.load_default()
+            
+            text_y = y + max_cell_height + 1
+            # Truncate label aggressively for tight layout
+            max_label_chars = max_cell_width // 5
+            truncated_label = label[:max_label_chars] + "..." if len(label) > max_label_chars else label
+            draw.text((x, text_y), truncated_label, fill='black', font=font)
+        except ImportError:
+            # If ImageDraw is not available, skip text labels
+            pass
+    
+    return comparison_image
+
+def image_to_base64(image, format='JPEG', quality=85):
+    """
+    Convert PIL image to base64
+    """
+    buffer = io.BytesIO()
+    image.save(buffer, format=format, quality=quality, optimize=True)
+    image_base64 = base64.b64encode(buffer.getvalue()).decode('utf-8')
+    return image_base64
+
+VALID_MIME_TYPES = {
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/tiff",
+    "image/tif",
+}
+
+def parse_arguments():
+    """
+    Parse command line arguments
+    """
+    if len(sys.argv) < 2:
+        sys.exit(f"usage: {pathlib.Path(sys.argv[0]).name} [-r] <image-file1|directory> [image-file2] [image-file3] ...")
+    
+    args = sys.argv[1:]
+    recursive = False
+    image_paths = []
+    
+    # Check for -r flag
+    if args[0] == '-r':
+        recursive = True
+        args = args[1:]
+        
+        if len(args) != 1:
+            sys.exit("Error: When using -r flag, provide exactly one directory path")
+        
+        # Get all images from directory
+        try:
+            image_paths = get_images_from_directory(args[0])
+        except Exception as e:
+            sys.exit(f"Error reading directory: {e}")
+    else:
+        # Regular mode - individual files
+        image_paths = [pathlib.Path(arg) for arg in args]
+    
+    return recursive, image_paths
+
+# Parse arguments
+recursive_mode, image_paths = parse_arguments()
+
+# Validate all files exist and are valid images
+for img_path in image_paths:
+    if not img_path.exists():
+        sys.exit(f"Error: File '{img_path}' does not exist")
+    
+    if not img_path.is_file():
+        sys.exit(f"Error: '{img_path}' is not a file")
+    
+    mime = mimetypes.guess_type(img_path.name)[0]
+    if mime not in VALID_MIME_TYPES:
+        sys.exit(f"Error: Unsupported image type for '{img_path}': {mime}. Valid types are: {', '.join(VALID_MIME_TYPES)}")
+
+try:
+    # Load and process all images
+    images = []
+    labels = []
+    
+    # Limit to maximum 9 images
+    max_images = 9
+    limited_image_paths = image_paths[:max_images]
+    
+    if len(image_paths) > max_images:
+        print(f"Warning: Found {len(image_paths)} images, displaying first {max_images} only.")
+    
+    # Use smaller initial size since we'll resize in grid creation
+    for img_path in limited_image_paths:
+        image = read_and_downsample_tif(img_path, max_size=(400, 300))  # Larger initial size
+        images.append(image)
+        labels.append(img_path.name)
+    
+    # Create comparison grid with 400x400 constraint
+    comparison_grid = create_comparison_grid(images, labels, max_grid_size=(400, 400))
+    
+    # save the comparison grid for visual checking
+    output_path = pathlib.Path("comparison_grid.jpg")
+    comparison_grid.save(output_path, format='JPEG', quality=85)
+    # Convert to base64
+    b64 = image_to_base64(comparison_grid, format='JPEG')
+    
+    mode_text = "directory" if recursive_mode else "files"
+    total_found = len(image_paths)
+    displayed = len(limited_image_paths)
+    
+    print(f"## Image Comparison ({displayed}/{total_found} images from {mode_text})")
+    print(f"**Grid Size:** {comparison_grid.width}x{comparison_grid.height} pixels")
+    print(f"**Images:** {', '.join(path.name for path in limited_image_paths)}\n")
+    print(f"![Comparison Grid](data:image/jpeg;base64,{b64})\n\n---\n\n*I must analyze and compare these images and write down my observations in the next step.*")
+    
+except Exception as e:
+    sys.exit(f"Error processing images: {e}")

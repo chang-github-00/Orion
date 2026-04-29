@@ -1,0 +1,23 @@
+tools:
+  get_module_details:
+    signature: "get_module_details <query> <k>"
+    docstring: "Find and print cellprofiler modules that satisfy a natural-language query. you could ask for a modules that does a specific task, or a list of modules that are related to a specific topic. The modules as well as code templates will be provided."
+    arguments:
+      - name: query
+        type: string
+        description: "A natural-language query used to retrieve relevant modules."
+        required: true
+      - name: k
+        type: integer
+        description: "Number of results to show."
+        required: false
+        default: 3
+
+  query2module:
+    signature: "query2module <modules>"
+    docstring: "Print details for a list of module names and their details by matching against all cellprofiler modules. Useful for checking details of specific modules."
+    arguments:
+      - name: modules
+        type: string
+        description: "Comma-separated module names to look up (case-insensitive)."
+        required: true

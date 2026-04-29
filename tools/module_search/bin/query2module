@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""
+get_module_details – print details for given module names by matching against modules.json
+"""
+import sys
+import json
+import argparse
+import os
+import pathlib
+from typing import List, Dict, Any, Tuple
+
+
+def parse_args():
+    # Get the directory of this script and construct relative paths
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    tools_dir = os.path.dirname(script_dir)
+    default_data = os.path.join(tools_dir, "module_search", "data", "modules.json")
+    p = argparse.ArgumentParser(
+        prog="query2module",
+        description="Print details for a list of module names by matching against modules.json",
+    )
+    # Accept a single positional arg containing comma-separated module names
+    p.add_argument("modules", help="Comma-separated module names to look up (case-insensitive).")
+    # p.add_argument("--data", default=default_data, help=f"Path to modules.json (default: {default_data}).")
+    # p.add_argument("--max-matches", type=int, default=5, help="Max number of matches to show when multiple are found (default: 5).")
+    # p.add_argument("--fields", default="name,module,file,path,function_name,function_description,description,code_template",
+    #                help="Comma-separated list of fields to print for each match.")
+    return p.parse_args()
+
+
+def load_json_list(path: str) -> List[Dict[str, Any]]:
+    try:
+        with open(path, "r") as f:
+            data = json.load(f)
+    except Exception as e:
+        sys.exit(f"Error: Failed to read data file '{path}': {e}")
+
+    if isinstance(data, dict):
+        # If the JSON is a dict, try common container keys
+        for key in ("modules", "items", "data"):
+            if isinstance(data.get(key), list):
+                return data[key]
+        # Fallback to values if they are a list
+        vals = list(data.values())
+        if len(vals) == 1 and isinstance(vals[0], list):
+            return vals[0]
+        sys.exit("Error: Expected a list of module objects in JSON.")
+    if not isinstance(data, list):
+        sys.exit("Error: Expected a list of module objects in JSON.")
+    return data
+
+
+def norm(s: Any) -> str:
+    if s is None:
+        return ""
+    s = str(s).strip().lower()
+    # simple normalization: collapse spaces and underscores/dashes
+    out = []
+    for ch in s:
+        if ch.isalnum():
+            out.append(ch)
+        elif ch in (" ", "_", "-"):
+            out.append(" ")
+    return " ".join("".join(out).split())
+
+
+def candidate_names(entry: Dict[str, Any]) -> List[str]:
+    keys = [
+        "name", "function_name", "id", "module", "package",
+        "file", "path", "title", "alias", "aliases"
+    ]
+    names: List[str] = []
+    for k in keys:
+        v = entry.get(k)
+        if isinstance(v, list):
+            names.extend([str(x) for x in v])
+        elif v is not None:
+            names.append(str(v))
+    # Deduplicate while preserving order
+    seen = set()
+    result = []
+    for n in names:
+        if n not in seen:
+            seen.add(n)
+            result.append(n)
+    return result
+
+
+def match_entries(modules: List[Dict[str, Any]], query: str) -> Tuple[List[Dict[str, Any]], str]:
+    qn = norm(query)
+    if not qn:
+        return [], "empty"
+
+    exact: List[Dict[str, Any]] = []
+    partial: List[Dict[str, Any]] = []
+
+    for m in modules:
+        cands = candidate_names(m)
+        normalized = [norm(c) for c in cands if c]
+        if any(nc == qn for nc in normalized):
+            exact.append(m)
+        elif any(qn in nc for nc in normalized if nc):
+            partial.append(m)
+
+    if exact:
+        return exact, "exact"
+    if partial:
+        return partial, "partial"
+    return [], "none"
+
+
+def truncate_one_line(text: str, max_len: int = 300) -> str:
+    cleaned = " ".join((text or "").split())
+    return cleaned[:max_len] + ("..." if len(cleaned) > max_len else "")
+
+
+def pretty_print_entry(entry: Dict[str, Any], fields: List[str], idx: int, match_label: str):
+    name = entry.get("name") or entry.get("function_name") or entry.get("id") or "<unknown>"
+    print(f"{idx}. {name} [{match_label}]")
+    for f in fields:
+        if f not in entry:
+            continue
+        if f in ("function_description", "description"):
+            print(f"   {f}: {truncate_one_line(entry.get(f) or '', 2000)}")
+        elif f == "code_template":
+            code = entry.get(f)
+            if code:
+                print("   code_template:")
+                # print as literal block
+                print("   ---")
+                # indent each line for readability
+                for line in str(code).splitlines():
+                    print(f"   {line}")
+                print("   ---")
+        else:
+            print(f"   {f}: {entry.get(f)}")
+    print()  # blank line between entries
+
+
+def main():
+    args = parse_args()
+    # Get the directory of this script and construct relative paths
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    tools_dir = os.path.dirname(script_dir)
+    args.data = os.path.join(script_dir, "..", "data", "modules.json")
+    args.max_matches = 5
+    args.fields = "name,module,file,path,function_name,function_description,description,code_template"
+    data_path = args.data
+    fields = [f.strip() for f in args.fields.split(",") if f.strip()]
+    modules = load_json_list(data_path)
+
+    if not modules:
+        sys.exit(f"Error: No modules found in '{data_path}'")
+
+    # Split the single argument by comma into individual queries
+    inputs = [m.strip() for m in (args.modules or "").split(",") if m.strip()]
+    if not inputs:
+        sys.exit("Error: No module names provided. Pass a comma-separated list, e.g., 'Normalize, IdentifyPrimaryObjects'.")
+
+    print(f"## Module Details ({len(inputs)} requested)")
+
+    for q in inputs:
+        matches, kind = match_entries(modules, q)
+        if not matches:
+            print(f"- '{q}': no matches found.\n")
+            continue
+
+        # Limit matches
+        limited = matches[: args.max_matches]
+        if kind == "partial":
+            print(f"- '{q}': {len(matches)} partial match(es), showing {len(limited)}")
+        else:
+            print(f"- '{q}': {len(matches)} {kind} match(es)")
+        print()
+
+        for i, entry in enumerate(limited, 1):
+            pretty_print_entry(entry, fields, i, kind)
+
+
+if __name__ == "__main__":
+    main()

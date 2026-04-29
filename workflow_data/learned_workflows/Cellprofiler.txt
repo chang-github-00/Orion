@@ -1,0 +1,679 @@
+## Workflow 1 - Project Setup and Data Understanding
+[Thoughts]: Before starting any CellProfiler analysis, thoroughly understand requirements by examining documentation, sample data, expected outputs, and ground truth. Understanding image properties (bit depth, dimensions, channels, temporal structure, spatial calibration, grid structure) and metadata structure is essential for proper configuration. This prevents wasted effort and ensures the pipeline addresses actual task requirements.
+
+[Steps]:
+1. Explore directory structure to identify all available resources (images, pipelines, metadata, documentation, ground truth)
+2. Read tutorial guides or documentation to understand complete workflow and expected outcomes
+3. Examine ground truth data format to understand expected output structure and success criteria
+4. Load and visualize sample images using napari to understand data characteristics (channels, dimensions, intensity ranges, bit depth, temporal sequences, grid structure)
+5. Check image properties: shape, dtype (uint8 vs uint16), min/max values, actual data range
+6. For 3D data, examine Z-slices to assess intensity variations, artifacts, and spatial structure
+7. For time-lapse data, examine temporal sequences to understand frame intervals and dynamic processes
+8. For grid/montage data (imaging flow cytometry), calculate grid parameters (grid size, cell dimensions per grid position)
+9. Review metadata files (CSV) for experimental design information and spatial/temporal calibration parameters
+10. Examine any existing starting pipeline to understand what's already configured
+11. Identify what each channel represents (DNA, RNA, proteins, membrane, cytoplasm, organelles, stains, brightfield, darkfield)
+12. Document image quality issues requiring preprocessing (uneven illumination, noise, debris, misalignment)
+
+---
+
+## Workflow 2 - Image Visualization and Quality Assessment
+[Thoughts]: Proper visualization with appropriate contrast limits and colormaps is essential for understanding data before building pipelines. Fluorescence images are often 16-bit with specific intensity ranges requiring percentile-based contrast adjustment. Multi-condition comparison helps identify expected biological patterns and technical variability.
+
+[Steps]:
+1. Use napari to load representative images from different conditions (controls, treatments, doses, timepoints, grid positions)
+2. Display multiple channels with appropriate colormaps (e.g., magenta for DNA, green for GFP, red for markers, gray for grayscale)
+3. Calculate percentile-based contrast limits (e.g., 2nd and 98th percentiles) based on actual data range
+4. Adjust contrast limits in napari (not default 0-255) to properly visualize dim or saturated regions
+5. For 3D images, set correct spatial scaling (Z, Y, X dimensions) and navigate through Z-planes
+6. For time-lapse data, visualize as time series to observe dynamic processes
+7. Use grid view to compare multiple conditions or processing stages side-by-side
+8. Count pixels above various intensity thresholds to estimate signal strength
+9. Compare contrast ranges between channels to identify dim or problematic channels
+10. Observe and document expected biological patterns (localization, intensity changes, morphology, movement)
+11. Identify regions requiring special handling (dense areas, boundaries, artifacts, dead cells, wound areas, dim tails in comets, empty grid positions)
+
+---
+
+## Workflow 3 - Metadata Configuration and Integration
+[Thoughts]: Proper metadata extraction and integration is crucial for linking measurements to experimental conditions and enabling dose-response, plate-based, or time-series analysis. For 3D analysis, spatial calibration metadata (especially Z-spacing) is essential for accurate volumetric measurements. For time-lapse analysis, temporal metadata ensures proper frame ordering and grouping.
+
+[Steps]:
+1. Examine filename structure to identify metadata patterns (plate, well, site, channel, timepoint, frame, sequence)
+2. Create regular expressions to extract metadata from filenames and folder names (e.g., `^(?P<Specimen>.*)_(?P<Stain>.*)_(?P<FrameNumber>[0-9]*)`)
+3. Prepare external metadata CSV file with experimental design information (well, dose, treatment, control status, frame intervals)
+4. Configure Metadata module with multiple extraction methods: from file/folder names and import from external file
+5. Set up metadata matching to link image metadata with CSV metadata (e.g., match on Well column)
+6. Define appropriate data types for each metadata field (text, float, integer)
+7. For 3D analysis, ensure spatial calibration parameters (pixel size, Z-spacing) are extracted from metadata
+8. For time-lapse analysis, ensure frame numbers and temporal ordering are correctly extracted
+9. Configure Groups module to group images by sequence/run metadata for independent processing of time series
+10. Configure NamesAndTypes module to assign meaningful names to channels using metadata
+11. For color images (histology), set images as "Color image" type
+12. Verify metadata is correctly extracted by checking output CSV files or using Test Mode
+13. Document metadata structure for reproducibility
+
+---
+
+## Workflow 4 - Image Preprocessing and Illumination Correction
+[Thoughts]: Preprocessing decisions significantly impact downstream analysis. Illumination correction can improve or harm results depending on whether uneven illumination affects signal or just background. For noisy images, multi-stage filtering (Gaussian + median) is more effective than single-step approaches. Always preserve original bit depth to avoid information loss. When working with multiple imaging modalities (brightfield, darkfield, fluorescence), each channel may have different illumination patterns requiring channel-specific correction.
+
+[Steps]:
+1. Decide if illumination correction is needed based on visual assessment of background uniformity
+2. For each channel requiring correction, use CorrectIlluminationCalculate with appropriate parameters:
+   - Use "Background" mode for milder correction or "Regular" for stronger correction
+   - Choose smoothing method (Gaussian Filter, Fit Polynomial) based on illumination pattern
+   - Set appropriate block size (e.g., 60) based on object size
+   - Decide whether to calculate per image or across all images
+3. Apply correction using CorrectIlluminationApply with appropriate method (Subtract for additive backgrounds, Divide for multiplicative)
+4. Create pipeline versions with/without correction to compare results
+5. For noisy images, apply GaussianFilter first for broad smoothing (sigma=1.0-2.0)
+6. Follow with MedianFilter for salt-and-pepper noise removal (window=3)
+7. For sub-cellular features, use EnhanceOrSuppressFeatures to enhance specific structures (speckles, neurites)
+8. Adjust feature size parameter to match target structure size
+9. If contrast is poor, consider RescaleIntensity to use full dynamic range
+10. In CellProfiler, set "Set intensity range from: Image metadata" to preserve original bit depth
+11. When saving intermediate images, use "16-bit integer" format to preserve full dynamic range
+12. For 3D images, apply intensity rescaling across Z-planes to normalize variations
+13. Ensure measurements are performed on original (non-rescaled) images for accurate intensity values
+14. Visualize corrected images to verify uniform background without signal loss
+15. Compare intensity distributions before and after correction
+
+---
+
+## Workflow 5 - Channel Alignment and Registration
+[Thoughts]: Misalignment between channels can significantly affect colocalization and multi-channel analysis. Different alignment methods are appropriate for different scenarios: Mutual Information for different fluorophores, Normalized Cross Correlation for similar intensity distributions.
+
+[Steps]:
+1. Visualize channels by overlaying with different colormaps (green/red) to check for visible misalignment
+2. Add Align module early in pipeline before any analysis modules
+3. Choose alignment method based on channel characteristics:
+   - Mutual Information for different fluorophores or different intensity distributions
+   - Normalized Cross Correlation for similar intensity distributions
+4. Set crop mode to "Keep size" to maintain original dimensions
+5. Verify alignment by overlaying aligned channels and checking edge features
+6. For 3D images, ensure alignment is performed in 3D if Z-axis misalignment exists
+
+---
+
+## Workflow 6 - Color Deconvolution and Stain Separation
+[Thoughts]: For histological images with mixed chromogenic stains (e.g., H&E), color deconvolution separates overlapping signals into individual component images. Standard stain presets may not work well for all images, so custom stain vectors derived from reference images often provide better results.
+
+[Steps]:
+1. Review color deconvolution theory and stain separation principles from documentation
+2. Examine sample images to understand staining patterns and tissue morphology
+3. Configure NamesAndTypes to set images as "Color image" type
+4. Add UnmixColors module and initially test with standard stain presets (e.g., Hematoxylin, Eosin)
+5. Run pipeline and compare generated outputs with ground truth using correlation analysis
+6. If standard presets don't work well (correlation < 0.85), switch to Custom stain mode
+7. Identify or obtain reference images for each individual stain
+8. Calculate mean RGB values from reference images and normalize to estimate absorbance coefficients
+9. In UnmixColors module, change stain type to "Custom" and enter calculated absorbance values
+10. Test custom stain vectors on sample images and fine-tune if needed
+11. Add SaveImages modules to export unmixed images in required format
+12. Validate results against ground truth and iterate on absorbance values until similarity metrics meet threshold
+
+---
+
+## Workflow 7 - Nuclear Segmentation (2D and 3D)
+[Thoughts]: Accurate nuclear segmentation is foundational for cell analysis. The approach differs for 2D vs 3D, and for clean vs noisy images. Proper thresholding method selection and declumping parameters are critical for handling touching nuclei. Over-segmentation often results from aggressive thresholding or declumping settings.
+
+[Steps]:
+1. Use IdentifyPrimaryObjects on nuclear channel (DNA, DAPI, Hoechst)
+2. For clean images, use Otsu two-class or three-class thresholding
+3. For noisy images, use Otsu three-class with middle class to background
+4. Set threshold smoothing scale (1.5) to reduce jagged edges from noise
+5. Configure object size range based on expected nuclear dimensions
+6. For touching nuclei, enable declumping with appropriate method (Intensity, Shape)
+7. If over-segmentation occurs (too many objects):
+   - Try different thresholding methods (Otsu, Minimum Cross-Entropy, etc.)
+   - Increase threshold correction factor to be more conservative
+   - Adjust typical diameter range to match actual object sizes
+   - Modify declumping method or disable it (Method to distinguish clumped objects: None)
+   - Increase minimum distance between local maxima
+   - Consider smoothing the image before identification
+8. For 3D images, configure "Process as 3D?: Yes" and set relative pixel spacing (Z, Y, X)
+9. For 3D, use RemoveHoles to fill internal gaps in nuclei
+10. For 3D, apply 3D watershed segmentation to separate touching nuclei
+11. Consider downsampling for computational efficiency, then use ResizeObjects to upsample results
+12. Use morphological operations (erosion/dilation) to refine boundaries if needed
+13. Set threshold correction factor to control segmentation sensitivity (lower = more inclusive)
+
+---
+
+## Workflow 8 - Cell and Tissue Segmentation
+[Thoughts]: Cell segmentation requires expanding from nuclear seeds to identify cell boundaries. For wound healing or tissue monolayer analysis, segmentation distinguishes tissue regions from background/wound areas. The threshold correction factor is critical for controlling expansion distance or tissue detection. Three-class thresholding with appropriate middle-class assignment is often more effective than two-class thresholding.
+
+[Steps]:
+1. For cell segmentation from nuclei:
+   - Identify nuclei as primary objects (seeds for cell expansion)
+   - Select appropriate input image for cell boundaries (membrane, actin, cytoplasmic marker)
+   - Use IdentifySecondaryObjects with nuclei as input objects
+   - Choose segmentation method: Propagation for intensity gradients, Distance-N for fixed-distance expansion
+   - Adjust threshold correction factor to control cell size (lower = larger cells, higher = smaller cells)
+   - Set regularization factor to control boundary smoothness
+2. For tissue/wound segmentation:
+   - Convert color images to grayscale using ColorToGray if needed
+   - Use IdentifyPrimaryObjects with three-class thresholding
+   - Assign pixels in middle intensity class to "Background" (for wound healing where tissue is brighter)
+   - Adjust threshold correction factor iteratively (e.g., 1.0 → 0.8 → 0.75) to match expected tissue coverage
+3. For 3D monolayers, create cell body mask first, then use nuclei as seeds for watershed
+4. Apply MaskImage to restrict cell segmentation to valid cell body regions
+5. Use ErodeImage on mask to create separation between touching cells
+6. Decide whether to discard objects touching image borders
+7. Use IdentifyTertiaryObjects to create cytoplasm by subtracting nuclei from cells
+
+---
+
+## Workflow 9 - Multi-Component Object Segmentation (Head-Tail and Sub-Cellular Analysis)
+[Thoughts]: Some assays require segmenting objects into multiple components (e.g., comet head-tail, nucleoli within nuclei). This involves identifying primary objects at different scales and using tertiary object identification to define remaining regions. Small sub-cellular structures require image enhancement before segmentation. For 3D FISH spots, background removal and robust thresholding methods that adapt to local intensity are critical for variable SNR images.
+
+[Steps]:
+1. For head-tail analysis (e.g., comet assay):
+   - Segment the whole structure using IdentifyPrimaryObjects with larger size range (e.g., 50-150 pixels)
+   - Use appropriate thresholding method (e.g., Minimum Cross-Entropy) for the whole object
+   - Segment the head/bright component using IdentifyPrimaryObjects with smaller size range (e.g., 20-50 pixels)
+   - Use higher threshold correction factor for head to capture only the brightest region
+   - Use IdentifyTertiaryObjects to define tail/remaining region as "Whole minus Head"
+2. For sub-cellular structures (nucleoli, mitochondria, vesicles, FISH spots):
+   - Identify the channel containing the sub-cellular structure
+   - Use EnhanceOrSuppressFeatures to enhance specific feature types (speckles for punctate structures)
+   - For 3D FISH spots, apply Gaussian filtering to blur image and make background more evident
+   - Use Threshold module to segment background region and dilate background mask
+   - Apply mask to original image to isolate region of interest
+   - Measure intensity statistics (median/mean) of masked region
+   - Use ImageMath to subtract background intensity from masked image
+   - Rescale intensity to use full dynamic range for better segmentation
+   - Use Threshold module with Robust Background method for spot detection
+   - Configure threshold parameters: outlier fractions (e.g., 0.05), averaging method (Median), variance method (SD), number of deviations (e.g., 8)
+   - Use MaskImage to restrict detection to relevant regions (e.g., nucleoli only within nuclei)
+   - Apply Watershed segmentation with Distance-based generation for automatic marker creation
+   - Use IdentifyPrimaryObjects with appropriate size range for the small structures
+   - Apply FilterObjects to remove noise based on measurement thresholds (e.g., minimum integrated intensity)
+3. Verify segmentation by visualizing all component types overlaid on the original image
+4. Adjust threshold correction factors iteratively to match expected morphology
+
+---
+
+## Workflow 10 - Grid-Based Object Identification (Imaging Flow Cytometry)
+[Thoughts]: For imaging flow cytometry data arranged in grid/montage format, the key challenge is to identify individual cells within each grid position while handling empty positions and artifacts. The grid structure (e.g., 30x30) contains single-cell images that need to be identified, measured, and filtered. Understanding the grid cell size vs actual cell size is crucial for choosing the right identification strategy.
+
+[Steps]:
+1. Load and visualize the grid images using napari to understand the structure
+2. Calculate grid parameters (grid size, cell dimensions per grid position)
+3. Apply channel-specific illumination correction if needed
+4. Use DefineGrid to define the grid structure:
+   - Specify number of rows and columns
+   - Define grid manually using coordinates or automatically from objects
+   - Choose whether to define grid once or per cycle
+5. Choose between two approaches:
+   - Approach A: Use IdentifyPrimaryObjects on the entire image first, then IdentifyObjectsInGrid with "Natural Shape and Location" to organize cells by grid position
+   - Approach B: Use IdentifyObjectsInGrid with "Rectangle Forced Location" or "Circle Forced Location" to define regions, then identify cells within each region
+6. Select IdentifyObjectsInGrid identification mode based on use case:
+   - "Rectangle Forced Location": Creates fixed rectangles at each grid position (use when grid cells are uniform)
+   - "Circle Forced Location": Creates circles at each grid position
+   - "Natural Shape and Location": Uses pre-identified objects and assigns them to grid positions
+7. The grid module will renumber objects according to grid positions
+8. Empty grid positions may still create objects, so filtering is essential
+9. Filter objects based on size, shape, and intensity criteria to remove empty grid positions and artifacts
+10. Measure morphological and intensity features across all channels
+11. Export measurements for downstream analysis
+
+---
+
+## Workflow 11 - Object Tracking for Time-Lapse Analysis
+[Thoughts]: For time-lapse tracking experiments, proper temporal ordering and grouping of image sequences is essential. The LAP (Linear Assignment Problem) tracking method is robust for handling complex scenarios including cell divisions, merges, and temporary disappearances. Proper parameter tuning is essential for accurate tracking.
+
+[Steps]:
+1. Ensure metadata extraction correctly parses frame numbers and sequence identifiers from filenames
+2. Configure Groups module to group images by sequence/run metadata for independent processing
+3. Add IdentifyPrimaryObjects module with appropriate diameter range and thresholding method
+4. Add MeasureObjectSizeShape to quantify object properties
+5. Add FilterObjects to remove noise/artifacts based on size thresholds (e.g., minimum area 50 pixels)
+6. Add TrackObjects module with LAP (Linear Assignment Problem) method for robust tracking
+7. Set maximum pixel distance based on expected cell movement between frames (e.g., 50 pixels)
+8. Choose movement model: "Both" to use both velocity-based and position-based tracking
+9. Enable second phase of LAP algorithm for gap closing and handling splits/merges
+10. Configure gap closing cost (e.g., 40) to allow tracking through temporary occlusions
+11. Set maximum temporal gap (e.g., 5 frames) for how long objects can disappear
+12. Configure split and merge costs if cell divisions are expected
+13. Set mitosis parameters if tracking cell divisions (mitosis cost, maximum distance)
+14. Enable saving color-coded tracked images for visual validation
+15. Add ExportToSpreadsheet to save all measurements to CSV files
+16. Run pipeline and verify tracking quality through visual inspection
+
+---
+
+## Workflow 12 - Object Relationships and Hierarchical Analysis
+[Thoughts]: Many analyses require establishing parent-child relationships between objects (nucleoli→nuclei, markers→cells, parent→daughter cells in tracking). Proper ordering of segmentation modules and clear object naming enables downstream relationship analysis.
+
+[Steps]:
+1. Segment objects in hierarchical order: nuclei → cells → cytoplasm, and sub-structures within compartments
+2. Use RelateObjects module to establish parent-child relationships
+3. Configure parent and child object types appropriately
+4. Calculate per-parent statistics for child objects (count, mean measurements)
+5. For percent positive analysis, use FilterObjects to create subset based on Children count
+6. For tracking analysis, understand LinkType values: 0=new track, 1=normal link, 2=merge, 3=split, 4=gap closing
+7. Filter for split events (LinkType == 3) to identify cell divisions
+8. Group splits by parent to find pairs of daughter cells
+9. Ensure proper object naming for clear data organization
+10. Use DisplayDataOnImage to overlay relationships for visual inspection
+
+---
+
+## Workflow 13 - Comprehensive Measurement Collection
+[Thoughts]: High-content screening requires comprehensive measurements across multiple channels and object types. Measurements should include morphology, intensity, texture, colocalization, and spatial relationships. Measure on original images, not processed versions, for accurate intensity values. For wound healing or area quantification, use MeasureImageAreaOccupied to calculate occupied areas. For single-cell analysis (imaging flow cytometry), extract diverse feature types for downstream classification.
+
+[Steps]:
+1. Add MeasureObjectSizeShape for all object types (nuclei, cells, cytoplasm, organelles, comets, heads, tails, grid cells)
+2. Add MeasureObjectIntensity for all objects in all relevant channels (use corrected images for comet assays)
+3. Add MeasureImageAreaOccupied to calculate total area occupied by identified objects (essential for wound healing, tissue coverage)
+4. Add MeasureTexture for relevant objects at multiple scales (e.g., whole comets but not individual components)
+5. Add MeasureGranularity for texture analysis (granularity spectrum)
+6. Add MeasureObjectIntensityDistribution for radial distribution and mass displacement
+7. Ensure measurements are performed on original (non-rescaled) images unless illumination correction is needed
+8. For 3D images, ensure measurements use calibrated spatial units from metadata
+9. Include both 2D and 3D properties: volume, surface area, sphericity, spatial extent, centroid location
+10. Add MeasureColocalization for channel overlap analysis within objects
+11. For colocalization, enable all metrics (Manders, Overlap, Costes, RWC) with "Accurate" method
+12. Set "Calculate Manders coefficients using Costes auto threshold" based on time constraints
+13. Add MeasureObjectNeighbors for spatial relationships between objects
+14. For 3D FISH spots, measure on original image and ensure location measurements use calibrated coordinates
+15. For tracking data, include tracking-related measurements: TrackObjects_Label, TrackObjects_LinkType, TrackObjects_ParentImageNumber, TrackObjects_ParentObjectNumber
+16. Use CalculateMath modules to compute derived metrics (ratios, percentages, areas):
+    - Total image area (width × height)
+    - Wound area (total area - tissue area)
+    - Wound-to-tissue ratio (wound area / total area)
+    - Nuclear/cytoplasmic intensity ratios
+    - Tail DNA percentage: (Tail DNA / Total DNA) × 100
+    - Tail moment: Tail DNA percentage × Tail length
+17. Verify correct measurement field names (e.g., AreaOccupied_AreaOccupied_Tissue vs AreaOccupied_TotalArea_Tissue)
+
+---
+
+## Workflow 14 - Colocalization Analysis
+[Thoughts]: Colocalization analysis requires proper channel alignment, appropriate thresholding, and selection of the right metrics. Different metrics measure different aspects: Manders coefficients measure fraction of overlapping signal, Pearson's measures pixel-by-pixel correlation, Costes coefficients use automatic thresholding and are more robust to uneven illumination.
+
+[Steps]:
+1. Ensure channels are properly aligned using Align module if needed
+2. Apply MeasureColocalization module with all metrics enabled
+3. Set method to "Accurate" for precise threshold determination
+4. Compare all metrics - if Manders coefficients are close to 1.0, threshold might be too low or background too high
+5. For overlap percentage, prefer Costes coefficients as they're more robust to uneven illumination
+6. If illumination correction was applied, compare results with/without correction
+7. Export measurements to CSV and extract relevant colocalization metrics
+8. Create output file with overlap percentages rounded to appropriate precision
+
+---
+
+## Workflow 15 - Percent Positive Analysis with Dual Validation
+[Thoughts]: Percent positive analysis requires identifying cells/nuclei, detecting positive markers, establishing relationships, and calculating percentages. Using two independent classification methods (colocalization-based and intensity-based) provides validation and helps identify potential issues.
+
+[Steps]:
+1. Use IdentifyPrimaryObjects on nuclear channel to segment individual cells/nuclei
+2. Use IdentifyPrimaryObjects on marker channel to identify positive staining regions
+3. Use RelateObjects module to establish parent-child relationships between nuclei and markers
+4. Implement colocalization method: Use FilterObjects to create subset of nuclei containing positive markers (based on Children count)
+5. Implement intensity method: Use MeasureObjectIntensity then ClassifyObjects to classify based on intensity thresholds
+6. Export measurements and analyze intensity distribution using histograms to identify natural separation between populations
+7. Use DisplayDataOnImage to overlay intensity values for visual inspection
+8. Test multiple threshold values and compare results from both methods - they should be similar if well-tuned
+9. Use CalculateMath to compute percentage positive (positive count / total count * 100)
+10. Validate final threshold produces biologically meaningful results matching expected biology
+
+---
+
+## Workflow 16 - Nuclear-Cytoplasmic Translocation and Dose-Response Analysis
+[Thoughts]: Translocation analysis requires accurate segmentation of nuclei and cells, identification of cytoplasm, intensity measurement in compartments, and calculation of translocation ratios. The pipeline should include metadata extraction for dose-response analysis and proper classification of cells as positive/negative for translocation. Statistical approaches with thresholds based on control populations enable identification of minimum effective dose.
+
+[Steps]:
+1. Load and examine sample images from control and treated conditions to understand expected translocation pattern
+2. Set up metadata extraction from filenames and external CSV files to capture experimental design
+3. Implement IdentifyPrimaryObjects for nuclei segmentation using appropriate thresholding
+4. Implement IdentifySecondaryObjects using Distance-N method to expand from nuclei and define cell boundaries
+5. Configure expansion distance based on typical cell size and nuclear-to-cell ratio
+6. Use three-class thresholding and enable hole filling to create solid cell objects
+7. Use IdentifyTertiaryObjects to define cytoplasm by subtracting nuclei from cells
+8. Add MeasureObjectIntensity to quantify protein intensity in nuclei and cytoplasm
+9. Use CalculateMath module to compute nuclear/cytoplasmic intensity ratios
+10. Optionally add MeasureColocalization for additional correlation metrics
+11. Export measurements and load CSV files for analysis
+12. Extract nuclear/cytoplasmic intensity ratio for each cell
+13. Separate data into control populations (negative control at dose=0, positive control at high dose)
+14. Analyze distribution of ratios in each control population (mean, median, SD, percentiles)
+15. Test multiple threshold strategies:
+    - Mean + N*SD of negative control (for well-separated populations)
+    - Median of positive control
+    - Various percentiles of positive control (for overlapping populations)
+16. Apply threshold to classify all cells as positive or negative
+17. Calculate per-dose metrics: raw positive percentage and enrichment score
+18. Compute enrichment: (positive_rate - negative_control_rate) / (1 - negative_control_rate)
+19. Identify optimal dose (highest enrichment score) as minimum effective dose
+20. Extract positive percentage at minimum effective dose
+21. Compare results with ground truth to select optimal threshold strategy
+
+---
+
+## Workflow 17 - Object Filtering and Quality Control
+[Thoughts]: Segmentation algorithms often produce artifacts or incorrectly segmented objects. Filtering based on size, shape, and intensity criteria removes spurious objects and improves measurement quality. This is especially important in 3D, time-lapse, and grid-based analysis where artifacts can be more prevalent. The filtering criteria should be based on ground truth statistics and visual inspection.
+
+[Steps]:
+1. Identify common artifacts in segmentation results (too small, too large, irregular shape, wrong intensity, empty grid positions)
+2. Run initial identification without filtering to see all detected objects
+3. Export measurements and analyze statistics (area, shape factors, intensity)
+4. Compare with ground truth statistics to understand target ranges
+5. Visualize objects overlaid on images to identify characteristics of artifacts
+6. Add FilterObjects module after segmentation
+7. Configure filtering criteria based on expected object properties:
+   - Minimum and maximum volume/area
+   - Shape metrics (solidity, form factor, compactness, sphericity)
+   - Intensity thresholds (minimum integrated intensity, mean intensity)
+8. Use measurement-based filtering to remove objects that don't meet biological criteria
+9. Test filtering with different thresholds and count remaining objects
+10. Iteratively adjust filter parameters to maximize true positives while removing false positives
+11. Visualize filtered results to ensure valid objects are retained
+12. Validate final filter criteria against ground truth cell counts
+13. Document filtering criteria for reproducibility
+
+---
+
+## Workflow 18 - 3D Morphological Operations for Object Refinement
+[Thoughts]: Morphological operations in 3D require careful consideration of structuring elements and connectivity. These operations refine object boundaries, separate touching objects, and remove artifacts while preserving 3D structure. Avoid expensive 3D operations (like ball structuring elements) when disk operations suffice.
+
+[Steps]:
+1. Identify morphological issues in segmented objects (rough boundaries, touching objects, small protrusions)
+2. Choose appropriate morphological operations (erosion, dilation, opening, closing)
+3. Select structuring element type and size appropriate for 3D data (disk vs ball, octahedron)
+4. Use RemoveHoles to fill internal gaps in 3D objects
+5. Use ErodeObjects to shrink objects and separate touching regions
+6. Use DilateObjects to expand objects back to original size
+7. Apply Closing to fill small gaps and smooth boundaries
+8. Choose efficient structuring elements (disk instead of ball) when 3D connectivity is not critical
+9. Visualize results after each operation to verify improvements
+10. Adjust structuring element size based on object scale and desired effect
+11. Balance between artifact removal and preservation of true object features
+
+---
+
+## Workflow 19 - Computational Efficiency Optimization for 3D Analysis
+[Thoughts]: 3D image analysis is computationally expensive. To maintain reasonable processing times while preserving accuracy, strategic downsampling and efficient algorithm choices are essential. Monitor processing time for each module to identify bottlenecks.
+
+[Steps]:
+1. Identify computationally expensive operations in the pipeline (3D morphological operations, watershed)
+2. Use Resize module to downsample images before expensive operations
+3. Perform segmentation and processing on downsampled data
+4. Use ResizeObjects to upsample segmented objects back to original resolution
+5. Optimize watershed parameters (footprint size, connectivity, downsampling) for balance between accuracy and speed
+6. Use downsampling parameter in Watershed module (e.g., 3) to reduce computation time
+7. Monitor processing time for each module to identify bottlenecks
+8. Consider processing only necessary Z-planes if full 3D analysis is not required
+9. Test that downsampling/upsampling doesn't significantly affect measurement accuracy
+
+---
+
+## Workflow 20 - Measurement Export and Result Formatting
+[Thoughts]: CellProfiler outputs measurements in CSV format, but many applications require specific formats (e.g., JSON). Proper configuration of export modules ensures all required measurements are saved with appropriate metadata. Creating automated post-processing scripts ensures reproducible result extraction and formatting.
+
+[Steps]:
+1. Create required output directory structure (e.g., measurements/ folder)
+2. Add ExportToSpreadsheet module at the end of the pipeline
+3. Configure output file location to designated directory (use "Default Output Folder sub-folder" syntax)
+4. Set "Select the measurements to export" to "Yes" for selective export or "No" for all measurements
+5. Use "Press button to select measurements" to specify exact measurements needed
+6. Enable "Use the object name for the file name" for separate files per object type, or set custom file names
+7. Set column delimiter, include metadata options appropriately
+8. Choose appropriate handling of NaN/Inf values and enable overwrite if needed
+9. After running pipeline, verify files exist in intended output directory
+10. If files are missing, search project directory to locate them and move to correct location
+11. Create Python script to read CSV using pandas
+12. Extract specific measurement columns needed (verify correct field names like AreaOccupied_AreaOccupied_Tissue)
+13. Process values (round to appropriate decimals, convert to percentages if needed)
+14. Structure output in required format (e.g., JSON with specific keys)
+15. Write formatted results to output file
+16. Validate output format matches expected structure and value ranges
+
+---
+
+## Workflow 21 - Systematic Pipeline Debugging and Visualization
+[Thoughts]: When results don't match expectations, visualizing intermediate processing steps identifies where the pipeline fails. Common issues include over-aggressive illumination correction, inappropriate thresholding, misalignment, or poor segmentation. Adding SaveImages modules after key steps enables systematic debugging without using the GUI for every iteration.
+
+[Steps]:
+1. Add SaveImages modules after each major processing step (alignment, illumination correction, filtering, thresholding, segmentation, tracking, grid organization)
+2. Configure SaveImages to save to dedicated output directory with descriptive names
+3. Run pipeline and examine saved intermediate images in napari
+4. Compare original vs. processed images to identify if processing is too aggressive
+5. Check if illumination correction is making background too bright or removing real signal
+6. Verify alignment by overlaying channels with different colormaps
+7. Inspect segmentation results: object count, size distribution, boundary accuracy
+8. For 3D images, examine results across Z-planes to ensure consistency
+9. For time-lapse data, examine tracked images to verify object labels are consistent across frames
+10. For grid data, verify objects are correctly assigned to grid positions
+11. Verify RelateObjects shows correct parent-child associations if applicable
+12. Compare intermediate results with tutorial expected outputs if available
+13. Identify which module(s) are producing incorrect results
+14. Disable SaveImages modules after debugging to improve pipeline efficiency
+
+---
+
+## Workflow 22 - GUI-Based Interactive Pipeline Development and Fine-Tuning
+[Thoughts]: For complex pipelines requiring extensive visualization and parameter tuning, using the CellProfiler GUI is more efficient than command-line iteration. The GUI allows real-time parameter adjustment with immediate visual feedback. However, GUI is not efficient for adding many modules - create a working headless pipeline first, then use GUI for fine-tuning. This is especially useful when developing pipelines to match ground truth results.
+
+[Steps]:
+1. Create initial working pipeline that can run headless (even if imperfect)
+2. Ensure all input images are available in a single directory
+3. Run the pipeline headlessly to get baseline results
+4. Compare results with ground truth to identify discrepancies (object counts, measurements, tissue coverage)
+5. Use cellprofiler GUI subagent with initial pipeline and sample images
+6. Provide detailed instructions listing required modules, parameters, evaluation targets, and ground truth location
+7. Enable "Show All Windows On Run" to visualize all module outputs
+8. Run in Test Mode to process images step-by-step
+9. Use "Choose Image Set" or "Choose Random Image Set" to test on different images
+10. Examine segmentation outputs (outlines, labeled objects, statistics tables)
+11. Identify issues: over-segmentation, under-segmentation, wrong object sizes, missed objects, incorrect tissue coverage, missed dim tails, empty grid positions
+12. Interactively adjust parameters while viewing real-time results:
+    - Thresholding: two-class vs three-class, middle class assignment, thresholding method
+    - Threshold correction factor (TCF): iteratively adjust (e.g., 1.0 → 0.8 → 0.75 for larger objects, 1.0 → 1.2 for smaller/brighter objects)
+    - Object sizes, classification cutoffs, filter sizes, tracking distances, illumination correction parameters, grid parameters
+13. Test adjusted parameters on multiple representative images to ensure robustness
+14. Compare tissue coverage percentages, cell counts, or other metrics against expected values
+15. Once optimized, save debugged pipeline with descriptive version name
+16. Run saved pipeline in headless mode for batch processing and validation
+
+---
+
+## Workflow 23 - Iterative Parameter Optimization with Ground Truth
+[Thoughts]: When ground truth data is available, parameter optimization should be data-driven. Compare key metrics between pipeline output and ground truth to identify discrepancies and guide parameter adjustments. Focus on the lowest-performing component first. This systematic approach is more efficient than random parameter tweaking.
+
+[Steps]:
+1. Run initial pipeline on all images
+2. Execute unit tests to get accuracy scores for each component
+3. Load both ground truth and pipeline measurements using pandas
+4. Compare key statistics: total object counts, objects per image, mean/median areas, volumes, intensities, tissue coverage ratios
+5. Calculate differences and identify systematic biases
+6. Identify specific discrepancies (e.g., too many small objects vs. fewer large objects, tissue coverage too high/low, missing cells in specific images)
+7. Adjust segmentation parameters based on discrepancies:
+   - If too many small objects: increase threshold correction factor or minimum size
+   - If objects too small: decrease threshold correction factor to allow more expansion
+   - If over-segmentation: adjust declumping parameters, increase minimum distance between maxima, or disable declumping
+   - If tissue coverage incorrect: adjust three-class thresholding and middle class assignment
+   - If dim regions missed: lower threshold correction factor or adjust illumination correction
+8. For threshold correction factor optimization:
+   - Lower values (< 1.0) lower threshold, allowing more pixels, larger objects
+   - Higher values (> 1.0) raise threshold, restricting pixels, smaller objects
+9. Clean output directory and re-run pipeline
+10. Re-test and check if accuracy improved
+11. If accuracy decreased, revert changes and try different approach
+12. Iterate until all components meet accuracy threshold (e.g., > 0.9)
+13. Validate final pipeline works consistently across multiple runs
+
+---
+
+## Workflow 24 - Quantitative Image Similarity Analysis
+[Thoughts]: To objectively evaluate image processing results (e.g., color deconvolution, illumination correction), quantitative similarity metrics are essential. Multiple metrics provide different perspectives on image quality and help guide parameter optimization.
+
+[Steps]:
+1. Load generated and ground truth images as numpy arrays
+2. Verify images have same shape and data type
+3. Calculate basic statistics: mean, std, min, max for both images
+4. Compute Pearson correlation coefficient between flattened image arrays
+5. Calculate SSIM (Structural Similarity Index) if available
+6. Check if images might be inverted (compute correlation with 255 - generated)
+7. Analyze correlation for different image regions to identify local issues
+8. Create scatter plots of pixel intensities (generated vs ground truth)
+9. Generate difference images to visualize discrepancies
+10. Use threshold-based metrics (e.g., percentage of pixels within tolerance)
+11. Document all metrics and use them to guide parameter optimization
+12. Set acceptance criteria (e.g., correlation > 0.85, SSIM > 0.85) for pipeline validation
+
+---
+
+## Workflow 25 - Analyzing Tracking Data for Biological Events
+[Thoughts]: After tracking, analyze measurement data to identify specific biological events like cell divisions, separations, or migrations. This requires understanding LinkType values, parent-daughter relationships, and calculating timing metrics based on frame intervals.
+
+[Steps]:
+1. Determine the time interval between frames from experimental metadata (e.g., 7 seconds)
+2. Load the exported tracking CSV file
+3. Examine tracking-related columns: TrackObjects_Label, TrackObjects_LinkType, TrackObjects_ParentImageNumber, TrackObjects_ParentObjectNumber
+4. Understand LinkType values: 0=new track, 1=normal link, 2=merge, 3=split, 4=gap closing
+5. Filter for split events (LinkType == 3) to identify cell divisions
+6. Group splits by parent to find pairs of daughter cells
+7. Track daughter cells forward in time using TrackObjects_Label
+8. Calculate distances between daughter cells across frames to measure separation
+9. Identify the frame when separation starts (cells first appear as two distinct objects)
+10. Identify the frame when separation completes (cells are fully separated with distance > threshold)
+11. Calculate separation time: (end_frame - start_frame) × time_per_frame
+12. Compile results into structured format (JSON) with required metrics
+13. Validate results against ground truth or biological expectations
+
+---
+
+## Workflow 26 - Module Configuration and Compatibility Troubleshooting
+[Thoughts]: Module configuration errors are common due to version differences, parameter naming conventions, and input/output type mismatches. CellProfiler modules evolve over time, and pipelines created with older versions may not work with newer installations. When modules fail, identify alternatives with similar functionality.
+
+[Steps]:
+1. Run pipeline and capture error messages with full traceback
+2. Identify failing module and specific error type (KeyError, ValueError, compatibility issues)
+3. Use get_module_details tool to retrieve correct module syntax and parameter options
+4. Check module revision number in pipeline file (e.g., variable_revision_number)
+5. Query module documentation to get current version's parameter structure
+6. Update revision numbers to match installed CellProfiler version
+7. Check for common issues: image vs. object type mismatches, incorrect module names, file format errors
+8. Verify parameter value formats (e.g., spaces in names, capitalization)
+9. Check for renamed parameters between versions
+10. If module is incompatible, search for alternative modules with similar functionality (e.g., MedianFilter instead of ReduceNoise)
+11. Replace problematic modules while maintaining same output image names
+12. Test each updated module individually before running full pipeline
+13. Keep backup of original pipeline file before making changes
+
+---
+
+## Workflow 27 - Pipeline Structure Validation and Maintenance
+[Thoughts]: CellProfiler pipelines require sequential module numbering and proper structure. When adding or removing modules, renumbering is essential to ensure all modules execute properly. Incorrect numbering causes pipeline execution to stop prematurely.
+
+[Steps]:
+1. After adding or removing modules, check module numbering for gaps or duplicates
+2. Use grep or text search to extract all module_num values
+3. Sort module numbers to identify missing or duplicate numbers
+4. Write a script to automatically renumber modules sequentially
+5. Verify renumbering preserved all modules and their configurations
+6. Test pipeline execution to ensure all modules run
+7. Check that final modules (especially ExportToSpreadsheet) execute successfully
+8. Monitor pipeline output logs to confirm all expected modules are processed
+9. Add descriptive notes to each module explaining its purpose
+10. Document parameter choices and rationale
+
+---
+
+## Workflow 28 - Iterative Development with Version Control
+[Thoughts]: Robust pipeline development requires multiple iterations of testing, visualization, and parameter adjustment. Creating versioned copies maintains history and allows rollback if needed. This systematic approach tracks what works and what doesn't.
+
+[Steps]:
+1. Start with basic pipeline template or starting pipeline
+2. Create new version file (e.g., pipeline_v1.cppipe) with initial processing steps
+3. Run pipeline on small subset of images first to check for errors
+4. Clear output directory before each run to avoid confusion with old results (rm -rf measurements/*)
+5. Examine outputs and analyze intermediate images to identify problems
+6. Create new version (v2, v3_threeclass, v4_FINAL) with adjusted parameters or different modules
+7. Compare results from different versions to see which approach works best
+8. Document what changes were made in each version and why
+9. Keep best-performing version as final pipeline
+10. Archive intermediate versions for reference
+11. Use version control system (git) for tracking changes if working in team
+12. Never overwrite the original start.cppipe file
+
+---
+
+## Workflow 29 - Pipeline Validation Against Ground Truth
+[Thoughts]: Validating results against known ground truth or expected values ensures the pipeline works correctly and parameters are appropriate. Unit tests automate validation and ensure consistency across multiple runs. Statistical metrics help quantify similarity between generated and expected measurements.
+
+[Steps]:
+1. Obtain or create ground truth data (e.g., ground_truth/answer.json or CSV files)
+2. Run complete CellProfiler pipeline to generate measurements
+3. Execute post-processing scripts to create required output files
+4. Ensure answer.json is in the correct location (project root directory, not measurements subdirectory)
+5. Create or use existing unit test script to compare results against ground truth
+6. Check if results are within acceptable tolerance (e.g., ±0.1 for overlap, ±0.5 for percent positive, ±0.05 for ratios)
+7. Use statistical metrics (MMD distance, correlation, mean absolute error, SSIM) to quantify similarity
+8. If test fails, analyze which specific measurements or images are off
+9. Visualize problematic images to understand why results differ
+10. Review intermediate results and segmentation quality to identify issues
+11. Adjust pipeline parameters and re-test
+12. Iterate until results pass validation consistently (e.g., score ≥0.9)
+13. Verify pipeline works consistently across multiple runs
+14. Document final parameter values and assumptions made
+
+---
+
+## Workflow 30 - Visualization and Overlay Generation for Quality Control
+[Thoughts]: Visual validation of segmentation and tracking results is essential. Creating overlays of segmented objects on original images allows quick assessment of accuracy and identification of problem areas. Use OverlayOutlines or OverlayObjects as sanity checks.
+
+[Steps]:
+1. Add OverlayOutlines or OverlayObjects module to create visual representations
+2. Configure to overlay different object types on appropriate channel images
+3. Use contrasting colors for different object types (e.g., red for nuclei, green for cells, blue for tails)
+4. For tracking, enable color-coded labels where same color = same track across frames
+5. Optionally rescale images for better visualization
+6. Save overlay images for documentation and quality control using SaveImages
+7. Use napari to view overlays and compare with original images
+8. Enable grid view to compare multiple images or conditions simultaneously
+9. For time-lapse data, visualize as time series to verify tracking consistency
+10. Identify regions where segmentation or tracking fails and needs adjustment
+11. Use overlays to verify parent-child relationships are correct
+12. Document any systematic issues observed across multiple images
+
+---
+
+## Workflow 31 - File Naming and Output Directory Management
+[Thoughts]: CellProfiler pipelines often need to save outputs with specific naming conventions and directory structures. Proper configuration of SaveImages modules and post-processing file operations ensures outputs meet requirements.
+
+[Steps]:
+1. Create required output directories before running pipeline (e.g., unmixed_images/, measurements/)
+2. In SaveImages module, configure "Output file location" to target directory
+3. Set "Select method for constructing file names" to "From image filename" to preserve original names
+4. Configure suffix text to append descriptive labels (e.g., "_Hematoxylin", "_Eosin", "_tracked")
+5. Set correct file format (jpg vs jpeg, png vs tiff) - note CellProfiler may use different extensions
+6. After pipeline execution, check where files were actually saved (may be in different directory than intended)
+7. Use bash commands to move/copy files to correct locations if needed
+8. Rename files to match expected naming conventions (handle typos, case sensitivity)
+9. Verify final output structure matches requirements
+10. Run unit tests to validate file names and locations
+
+---
+
+## Workflow 32 - Documentation and Reproducibility
+[Thoughts]: Proper documentation ensures the pipeline can be understood, reproduced, and modified by others. This includes clear module notes, parameter justifications, workflow descriptions, and computational requirements.
+
+[Steps]:
+1. Add descriptive notes to each module explaining its purpose
+2. Document parameter choices and rationale for key settings
+3. Include references to tutorial sections, literature, or biological reasoning
+4. Create a README describing pipeline workflow and requirements
+5. Document input data requirements and expected formats (file naming, metadata structure, grid structure)
+6. Specify output structure and measurement descriptions
+7. Include example commands for running the pipeline
+8. Document any preprocessing steps or data preparation needed
+9. Note computational requirements and expected processing times
+10. Document software versions (CellProfiler, Python, dependencies)
+11. Version control the pipeline file and associated documentation
+12. Include validation results and accuracy metrics achieved
+

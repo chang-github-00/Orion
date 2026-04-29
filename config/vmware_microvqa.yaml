@@ -1,0 +1,164 @@
+# MicroVQA configuration for microscopy visual question answering
+# This template is adapted from vmware_labbench.yaml for MicroVQA benchmark
+agent:
+  run_mode: swe_gui
+  max_trajectory_length: 200
+  use_workflow_memory: false
+  update_workflow_memory: false
+  templates:
+    system_template: |-
+      You are a helpful assistant that can interact with a computer to solve tasks. You are good at understanding scientific contents, using softwares, browsing the internet like a biologist.
+      Try to be efficient as possible and gives the final answer once you have enough information. Don't perform excessive double-checking. You must use subagents less than 5 times.
+      Use appropriate imaging software to analyze (napari for image overviews, subagent image_viewer for detailed image examination, cellprofiler for advanced image analysis).
+      Everytime you view an image, you must write down the textual description of the image in the subsequent thought, before proceeding to the next step.
+      When you are finished, generate this in your response: use bash echo to print:
+      echo 'Question 1 answer: A: [actual answer text]\n Question 2 answer: B: [actual answer text]\n Question 3 answer: C: [actual answer text]\n Question 4 answer: A: [actual answer text]\n **Task Completed**'
+    instance_template: |-
+      <working_dir>
+      {{working_dir}}
+      </working_dir>
+      Consider the following problem statement:
+
+      <pr_description>
+      {{problem_statement}}
+      </pr_description>
+
+      Whenever you view a image, you must analyze it and write down your key observations in the subsequent thought, before proceeding to the next step.
+
+    next_step_template: |-
+      OBSERVATION:
+      {{observation}}
+    next_step_no_output_template: |-
+      Your command ran successfully and did not produce any output.
+  tools:
+    type: vmware
+    execution_timeout: 1200
+    total_execution_timeout: 72000
+    env_variables:
+      PAGER: cat
+      MANPAGER: cat
+      LESS: -R
+      PIP_PROGRESS_BAR: 'off'
+      TQDM_DISABLE: '1'
+      GIT_PAGER: cat
+      LOCAL_DEV_PATH: "/home/user/Documents/WorkingDir"
+      PL_POLARS_FILE_CACHING: '0'
+    bundles:
+      - path: tools/registry
+      - path: tools/edit_anthropic
+      # - path: tools/image_tools
+      - path: tools/cellprofiler
+      - path: tools/napari_viewer_tools
+      # - path: tools/pdf_tools
+      # - path: tools/jump
+      - path: tools/x11_utils
+      # - path: tools/module_search
+    # Enable subagents for GUI software automation
+    enable_subagents: true
+    subagent_bundles: 
+      - path: subagents/cellprofiler
+      - path: subagents/chromium
+      - path: subagents/image_viewer
+    registry_variables:
+      USE_FILEMAP: 'true'
+      SUBMIT_REVIEW_MESSAGES:
+        - |
+          Thank you for your work on this issue. Please carefully follow the steps below to help review your changes.
+
+          1. If you made any changes to your code after running the reproduction script, please run the reproduction script again.
+            If the reproduction script is failing, please revisit your changes and make sure they are correct.
+            If you have already removed your reproduction script, please ignore this step.
+          2. Remove your reproduction script (if you haven't done so already).
+          3. If you have modified any TEST files, please revert them to the state they had before you started fixing the issue.
+            You can do this with `git checkout -- /path/to/test/file.py`. Use below <diff> to find the files you need to revert.
+          4. Run the submit command again to confirm.
+
+          Here is a list of all of your changes:
+
+          <diff>
+          {{diff}}
+          </diff>
+    enable_bash_tool: true
+    parse_function:
+      type: function_calling
+  history_processors:
+    - type: keep_important
+      last_n_messages: 50
+      last_n_tagged_messages: 3
+
+  # Desktop agent configuration for GUI automation
+  desktop_agent:
+    platform: "ubuntu"
+    model: "claude-sonnet-4-5-20250929" #"bedrock/us.anthropic.claude-sonnet-4-5-20250929-v1:0" #"claude-sonnet-4-5-20250929"
+    max_tokens: 1500
+    top_p: 0.9
+    temperature: 0.5
+    action_space: "computer_13"  # "computer_13" or "pyautogui"
+    observation_type: "screenshot"
+    max_trajectory_length: 5
+    a11y_tree_max_tokens: 10000
+    max_steps: 20
+
+  reflection_template: |
+    PREVIOUS ATTEMPT ANALYSIS - MicroVQA Analysis
+
+    Based on the given trajectory, provide a structured reflection on:
+
+    1. Analysis Approach: Summarize what microscopy analysis techniques were used
+    2. QUALITY ASSESSMENT: Give a detailed assessment of the quality of the analysis attempt, including what was done well and what could be improved
+    3. NEXT STEPS: Specific improvements and analysis strategies for the next attempt
+
+    Provide a concise technical summary and reflection focusing on issues and improvements:
+
+  summary_template: |
+    Generate in one single sentence in this format:
+    The answer is A/B/C/D: [actual answer text]. 
+    This summary should concisely capture the final answer to the problem statement based on all the information gathered during the trajectory.
+
+  subagent_summary_template: |
+    Based on the subagent interactions in the trajectory, provide a structured summary in this format:
+    Generate a summary that includes all the files that have previously been generated and observations from the GUI interactions.
+    Try to include all the details that would be useful for a biologist to understand what was observed. Include any knowledge-intensive observations for future reference.
+  
+  workflow_template: |
+    WORKFLOW EXTRACTION - MicroVQA Analysis using GUI
+
+    Based on the successful trajectory, extract a structured workflow in this format:
+
+    Step 1: Description of step 1
+    Step 2: Description of step 2
+    ...
+
+  evaluation:
+    type: cellprofiler
+    ground_truth_dir: "/Users/machang/Documents/research-work/CellMMAgent/metrics/ground_truth"
+    compare_dir: "/Users/machang/Documents/research-work/CellMMAgent/CellDev/measurements"
+    threshold: 0.5
+
+  # retry_loop:
+  #   type: score
+  #   max_attempts: 1
+  #   accept_score: 0.8
+  #   cost_limit: 20.0
+  #   max_trajectory_length: 100
+  #   model:
+  #     name: claude-sonnet-4-20250514
+  #     per_instance_cost_limit: 50.0
+  #     temperature: 0.0
+  #     max_output_tokens: 500
+  #   reviewer_config:
+  #     type: reviewer
+  #     system_template: "You are a helpful assistant."
+  #     instance_template: |
+  #       This is a tutorial learning task, therefore the score is not important and act as a placeholder.
+  #       The goal is to provide a score between 0.0 and 1.0 based on the unit test results in format <score>{your score here}</score>.
+
+  #       Unit test results:
+  #       {{test}}
+
+  #       Generate Review:
+  #     traj_formatter:
+  #       filter: []
+  #       output_filter: []
+  #       item_template: "Model: {{response}}\n\nObservation: {{observation}}"
+  #       only_show_last_n_output: 0

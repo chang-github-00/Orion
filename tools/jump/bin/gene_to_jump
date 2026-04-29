@@ -1,0 +1,265 @@
+#!/home/user/miniforge3/envs/samapi/bin/python
+
+"""
+Gene to JUMP Mapping Tool
+Maps gene names (e.g., SERPINE1) to JUMP IDs and metadata using broad_babel
+"""
+
+import argparse
+import sys
+import json
+import os
+import polars as pl
+
+def get_script_dir():
+    """Get the directory containing this script"""
+    return os.path.dirname(os.path.abspath(__file__))
+
+def get_gene_info(gene_name):
+    """Get gene information using broad_babel to determine type and JCP IDs"""
+    try:
+        from broad_babel.query import run_query
+        
+        result = run_query(
+            query=gene_name, 
+            input_column="standard_key", 
+            output_columns="standard_key,JCP2022,plate_type,NCBI_Gene_ID,pert_type"
+        )
+        return result
+    except ImportError:
+        print("❌ Error: broad_babel not installed. Install with: pip install broad_babel")
+        sys.exit(1)
+    except Exception as e:
+        print(f"❌ Error getting gene info for {gene_name}: {e}")
+        return []
+
+def load_profile_data(plate_type=None):
+    """Load JUMP profile data from appropriate parquet file based on plate_type"""
+    script_dir = get_script_dir()
+    data_dir = os.path.join(script_dir, "..", "data")
+    
+    data_dir = "/home/user/Documents/JUMPDiscovery/Batch_Corrected_JUMP_Features"
+    if plate_type == "crispr":  # CRISPR data
+        profile_path = os.path.join(data_dir, "profiles_wellpos_cc_var_mad_outlier_featselect_sphering_harmony_PCA_corrected_crispr.parquet")
+    else:  # ORF data or default
+        profile_path = os.path.join(data_dir, "profiles_wellpos_cc_var_mad_outlier_featselect_sphering_harmony_orf.parquet")
+    
+    try:
+        if not os.path.exists(profile_path):
+            print(f"❌ Error: Profile file not found at {profile_path}")
+            sys.exit(1)
+        
+        profile = pl.scan_parquet(profile_path)
+        profile_df = profile.collect()
+        return profile_df
+    except Exception as e:
+        print(f"❌ Error loading profile data: {e}")
+        sys.exit(1)
+
+def get_plate_well_info(gene_info_list, profile_df):
+    """Get plate and well information from parquet file based on JCP IDs"""
+    if not gene_info_list:
+        return []
+    
+    results = []
+    for info in gene_info_list:
+        if len(info) < 2:
+            continue
+            
+        jcp_id = info[1]
+        
+        # Filter profile data for this JCP ID
+        filtered_df = profile_df.filter(pl.col("Metadata_JCP2022") == jcp_id)
+        
+        if filtered_df.height > 0:
+            # Get all plate/well combinations for this JCP ID
+            plate_well_data = filtered_df.select([
+                pl.col("Metadata_Plate"),
+                pl.col("Metadata_Well"),
+                pl.col("Metadata_Source") if "Metadata_Source" in filtered_df.columns else pl.lit("N/A").alias("Metadata_Source")
+            ]).unique()
+            
+            for row in plate_well_data.iter_rows():
+                plate, well, source = row
+                # Combine original info with plate/well data
+                enhanced_info = list(info) + [plate, well, source]
+                results.append(enhanced_info)
+        else:
+            # No plate/well data found, add N/A values
+            enhanced_info = list(info) + ["N/A", "N/A", "N/A"]
+            results.append(enhanced_info)
+    
+    return results
+
+
+def format_table_output(gene_info_list):
+    """Format as table output"""
+    if not gene_info_list:
+        return "No results found"
+    
+    # Create simple table without pandas
+    headers = ["Gene", "JCP_ID", "Plate", "Well", "Source", "Pert_Type", "Plate_Type", "NCBI_ID"]
+    
+    # Calculate column widths
+    col_widths = [len(h) for h in headers]
+    for info in gene_info_list:
+        # Reorder to match headers: Gene, JCP_ID, Plate, Well, Source, Pert_Type, Plate_Type, NCBI_ID
+        row_order = [0, 1, 5, 6, 7, 4, 2, 3]  # indices for reordering
+        for i, idx in enumerate(row_order):
+            if i < len(col_widths) and idx < len(info):
+                val = info[idx] if info[idx] else "N/A"
+                col_widths[i] = max(col_widths[i], len(str(val)))
+    
+    # Format header
+    header_row = " | ".join(h.ljust(w) for h, w in zip(headers, col_widths))
+    separator = "-+-".join("-" * w for w in col_widths)
+    
+    # Format rows
+    rows = []
+    for info in gene_info_list:
+        # Reorder data to match headers
+        row_order = [0, 1, 5, 6, 7, 4, 2, 3]
+        row_data = []
+        for idx in row_order:
+            val = info[idx] if idx < len(info) and info[idx] else "N/A"
+            row_data.append(str(val))
+        
+        row = " | ".join(d.ljust(w) for d, w in zip(row_data, col_widths))
+        rows.append(row)
+    
+    return "\n".join([header_row, separator] + rows)
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Map gene names to JUMP dataset IDs and metadata",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  gene_to_jump "SERPINE1,BRCA1"
+  gene_to_jump --file genes.txt
+  gene_to_jump "SERPINE1" --output results.jsonl
+  gene_to_jump --file genes.txt --output results.jsonl
+        """
+    )
+    
+    parser.add_argument("genes", nargs="?", help="Gene names to map as comma-separated list (e.g., 'SERPINE1,BRCA1')")
+    parser.add_argument("--file", "-f", help="File containing gene names (one per line)")
+    parser.add_argument("--output", "-o", help="Output file for JSON Lines format (if not specified, prints table to console)")
+    parser.add_argument("--verbose", "-v", action="store_true", help="Verbose output")
+    
+    args = parser.parse_args()
+    
+    # Parse gene names from comma-separated string
+    gene_names = []
+    if args.genes:
+        gene_names = [gene.strip() for gene in args.genes.split(',') if gene.strip()]
+    
+    if args.file:
+        try:
+            with open(args.file, 'r') as f:
+                file_genes = [line.strip() for line in f if line.strip()]
+            gene_names.extend(file_genes)
+        except Exception as e:
+            print(f"❌ Error reading file {args.file}: {e}")
+            sys.exit(1)
+    
+    if not gene_names:
+        print("❌ No gene names provided. Use positional arguments or --file option.")
+        parser.print_help()
+        sys.exit(1)
+    
+    # Display configuration
+    if args.verbose:
+        print(f"🧬 Gene to JUMP Mapping Tool")
+        print(f"   Genes: {', '.join(gene_names)}")
+        if args.output:
+            print(f"   Output: {args.output} (JSON Lines)")
+        else:
+            print(f"   Output: Console (Table)")
+        print("")
+    
+    # Initialize output file if specified
+    output_file = None
+    if args.output:
+        try:
+            output_file = open(args.output, 'w')
+        except Exception as e:
+            print(f"❌ Error opening output file {args.output}: {e}")
+            sys.exit(1)
+    
+    # Collect all results for table display
+    all_results = []
+    
+    # Process each gene
+    for gene_name in gene_names:
+        if args.verbose:
+            print(f"🔍 Looking up gene: {gene_name}")
+        
+        # Get basic gene info from broad_babel
+        gene_info_list = get_gene_info(gene_name)
+        
+        if gene_info_list:
+            # Group by plate_type and load appropriate parquet file
+            crispr_info = [info for info in gene_info_list if len(info) > 2 and info[2] == "crispr"]
+            orf_info = [info for info in gene_info_list if len(info) > 2 and info[2] == "orf"]
+            
+            enhanced_info_list = []
+            
+            # Process CRISPR genes
+            if crispr_info:
+                if args.verbose:
+                    print(f"📊 Loading CRISPR profile data...")
+                crispr_df = load_profile_data("crispr")
+                if args.verbose:
+                    print(f"📍 Getting CRISPR plate/well locations...")
+                enhanced_info_list.extend(get_plate_well_info(crispr_info, crispr_df))
+            
+            # Process ORF genes  
+            if orf_info:
+                if args.verbose:
+                    print(f"📊 Loading ORF profile data...")
+                orf_df = load_profile_data("orf")
+                if args.verbose:
+                    print(f"📍 Getting ORF plate/well locations...")
+                enhanced_info_list.extend(get_plate_well_info(orf_info, orf_df))
+            
+            if enhanced_info_list:
+                # Add results to collection
+                all_results.extend(enhanced_info_list)
+                
+                # Write to JSON Lines file if specified
+                if output_file:
+                    for info in enhanced_info_list:
+                        result = {
+                            "gene": info[0] if len(info) > 0 else "N/A",
+                            "jcp_id": info[1] if len(info) > 1 else "N/A",
+                            "plate_type": info[2] if len(info) > 2 else "N/A",
+                            "ncbi_gene_id": info[3] if len(info) > 3 else "N/A",
+                            "pert_type": info[4] if len(info) > 4 else "N/A",
+                            "plate": info[5] if len(info) > 5 else "N/A",
+                            "well": info[6] if len(info) > 6 else "N/A",
+                            "source": info[7] if len(info) > 7 else "N/A"
+                        }
+                        output_file.write(json.dumps(result) + '\n')
+            elif not args.output:  # Only print errors to console if not writing to file
+                print(f"❌ No plate/well data found for gene {gene_name}")
+                print("")
+        elif not args.output:  # Only print errors to console if not writing to file
+            print(f"❌ Gene {gene_name} not found in JUMP dataset")
+            print("")
+    
+    # Close output file if used
+    if output_file:
+        output_file.close()
+        if args.verbose:
+            print(f"📄 Results written to {args.output}")
+    
+    # Display table to console if no output file specified
+    if not args.output and all_results:
+        table_result = format_table_output(all_results)
+        print(table_result)
+    elif not args.output and not all_results:
+        print("❌ No results found for any genes")
+
+if __name__ == "__main__":
+    main()

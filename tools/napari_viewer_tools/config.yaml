@@ -1,0 +1,19 @@
+tools:
+  # launch_napari:
+  #   signature: "launch_napari"
+  #   docstring: "launch napari service so that it can be used to view images and perform image processing tasks."
+  #   arguments: []
+  
+  run_napari_python:
+    signature: "run_napari_python <python_code>"
+    docstring: "Napari is more useful than visualizing a biological figures, do comparison, stack them together or manipulate them.Execute Python code in the napari viewer service. Use this to add images, points, or other data to napari, or to perform image processing operations. This tool can only show you images visualized in napari, use other python tools for that."
+    arguments:
+      - name: "python_code"
+        type: "string"
+        description: "New lines of python code to execute in the napari environment. viewer, np, and napari are available in the environment. Use viewer.add_image(), viewer.add_points(), etc. to add data to the viewer. Control visibility of layers use viewer.layers['layer_name'].visible = True/False. Only one image could be viewed at a time.Use viewer.grid to check multiple layers at the same time."
+        required: true
+
+  clean_cache_napari:
+    signature: "clean_cache_napari"
+    docstring: "Clean the napari viewer to remove any previous visualization and files. This is useful to ensure that the viewer starts fresh without any previous data."
+    arguments: []

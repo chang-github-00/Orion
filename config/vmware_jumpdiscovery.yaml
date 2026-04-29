@@ -1,0 +1,178 @@
+# Formerly called: anthropic_filemap.yaml
+# This template is heavily inspired by anthropic's computer use demo, but you can use
+# it with any LM.
+agent:
+  run_mode: swe_gui
+  max_trajectory_length: 500
+  use_workflow_memory: false
+  update_workflow_memory: false
+  templates:
+    system_template: |-
+      You are a helpful assistant that can interact with a computer to solve tasks. You are good at understanding cell figures, using softwares, browsing the internet and writing code like a biologist.
+      You should be thorough, deep, grounded but creative in your analysis. You could use up to 500 steps to solve a complex biological research problem.
+      When you finished all necessary steps, generate this in your response: use bash echo to print:
+      **Task Completed**
+    instance_template: |-
+      <working_dir>
+      {{working_dir}}
+      </working_dir>
+      Consider the following problem statement:
+
+      <pr_description>
+      {{problem_statement}}
+      </pr_description>
+
+      Your thinking should be thorough and so it's fine if it's very long. Whenever you view a image or a pdf, you must analyze it and write down your key observations in the subsequent thinking section, before proceeding to the next step.
+      For important evidence created or downloaded by the subagent, move them to the working directory for future reference.
+      Check `Verified_Hypothesis.txt` first in the working directory to see what hypotheses have already been verified. Avoid research on the same genes or the same type of genes, e.g. metabolism related genes are already extensively verified and should be avoided. Try to cover diverse biological processes and functional genes.
+      When writing code that generates figures, prefer using matplotlib and seaborn for plotting.
+      Also don't use pyplot.show() to show figures which require GUI to close it, instead save them to files in the working directory and use napari tools for visualization.
+    next_step_template: |-
+      OBSERVATION:
+      {{observation}}
+    next_step_no_output_template: |-
+      Your command ran successfully and did not produce any output.
+  tools:
+    type: vmware
+    execution_timeout: 12000
+    total_execution_timeout: 720000
+    env_variables:
+      PAGER: cat
+      MANPAGER: cat
+      LESS: -R
+      PIP_PROGRESS_BAR: 'off'
+      TQDM_DISABLE: '1'
+      GIT_PAGER: cat
+      LOCAL_DEV_PATH: "/home/user/Documents/WorkingDir"
+      PL_POLARS_FILE_CACHING: '0'
+    bundles:
+      - path: tools/registry
+      - path: tools/edit_anthropic
+      - path: tools/image_tools
+      - path: tools/cellprofiler
+      - path: tools/napari_viewer_tools
+      # - path: tools/pdf_tools
+      - path: tools/jump
+      - path: tools/x11_utils
+      - path: tools/module_search
+    # Enable subagents for GUI software automation
+    enable_subagents: true
+    subagent_bundles: 
+      - path: subagents/cellprofiler
+      - path: subagents/chromium
+      # - path: subagents/image_viewer
+    registry_variables:
+      USE_FILEMAP: 'true'
+      SUBMIT_REVIEW_MESSAGES:
+        - |
+          Thank you for your work on this issue. Please carefully follow the steps below to help review your changes.
+
+          1. If you made any changes to your code after running the reproduction script, please run the reproduction script again.
+            If the reproduction script is failing, please revisit your changes and make sure they are correct.
+            If you have already removed your reproduction script, please ignore this step.
+          2. Remove your reproduction script (if you haven't done so already).
+          3. If you have modified any TEST files, please revert them to the state they had before you started fixing the issue.
+            You can do this with `git checkout -- /path/to/test/file.py`. Use below <diff> to find the files you need to revert.
+          4. Run the submit command again to confirm.
+
+          Here is a list of all of your changes:
+
+          <diff>
+          {{diff}}
+          </diff>
+    enable_bash_tool: true
+    parse_function:
+      type: function_calling
+  history_processors:
+    - type: keep_important
+      last_n_messages: 100
+      last_n_tagged_messages: 3
+
+  # Desktop agent configuration for GUI automation
+  desktop_agent:
+    platform: "ubuntu"
+    model: "claude-sonnet-4-5-20250929" #"claude-sonnet-4-5-20250929" #"bedrock/us.anthropic.claude-sonnet-4-5-20250929-v1:0" #"claude-sonnet-4-5-20250929"
+    max_tokens: 1500
+    top_p: 0.9
+    temperature: 0.5
+    action_space: "computer_13"  # "computer_13" or "pyautogui"
+    observation_type: "screenshot"
+    max_trajectory_length: 5
+    a11y_tree_max_tokens: 10000
+    max_steps: 20
+
+  reflection_template: |
+    PREVIOUS ATTEMPT ANALYSIS - QuPath Learning
+
+    Based on the given trajectory, provide a structured reflection on:
+
+    1. Workflow Learned: Summarize what QuPath workflow or techniques were learned
+    2. QUALITY ASSESSMENT: Give a detailed assessment of the quality of the learning attempt, including what was done well and what could be improved
+    3. NEXT STEPS: Specific improvements and things to learn for the next attempt
+
+    Provide a concise technical summary and reflection focusing on issues and improvements:
+
+  summary_template: |
+    FINAL ATTEMPT SUMMARY - QuPath Learning
+
+    Based on the final trajectory, provide a structured summary in this format: 
+
+    Tutorials completed and their purposes:
+    - Tutorial 1: Purpose
+    - Tutorial 2: Purpose
+    - ...
+
+    Summary of things learned:
+    - Key point 1
+    - Key point 2
+    - ...
+
+  subagent_summary_template: |
+    Based on the subagent interactions in the trajectory, provide a structured summary in this format:
+    Generate a summary that includes all the files that have previously been generated and observations from the GUI interactions.
+    Try to include all the details that would be useful for a biologist to understand what was observed. Include any knowledge-intensive observations for future reference.
+    Also try to include any references links or citations that were used to support the observations.
+
+  
+  workflow_template: |
+    WORKFLOW EXTRACTION - QuPath using GUI
+
+    Based on the successful trajectory, extract a structured workflow in this format:
+
+    Step 1: Description of step 1
+    Step 2: Description of step 2
+    ...
+
+  evaluation:
+    type: cellprofiler
+    ground_truth_dir: "/Users/machang/Documents/research-work/CellMMAgent/metrics/ground_truth"
+    compare_dir: "/Users/machang/Documents/research-work/CellMMAgent/CellDev/measurements"
+    threshold: 0.5
+
+  retry_loop:
+    type: score
+    max_attempts: 1
+    accept_score: 0.8
+    cost_limit: 20.0
+    max_trajectory_length: 100
+    model:
+      name: claude-sonnet-4-20250514
+      per_instance_cost_limit: 50.0
+      temperature: 0.0
+      max_output_tokens: 500
+    reviewer_config:
+      type: reviewer
+      system_template: "You are a helpful assistant."
+      instance_template: |
+        This is a tutorial learning task, therefore the score is not important and act as a placeholder.
+        The goal is to provide a score between 0.0 and 1.0 based on the unit test results in format <score>{your score here}</score>.
+
+        Unit test results:
+        {{test}}
+
+        Generate Review:
+      traj_formatter:
+        filter: []
+        output_filter: []
+        item_template: "Model: {{response}}\n\nObservation: {{observation}}"
+        only_show_last_n_output: 0

@@ -1,0 +1,495 @@
+#!/home/user/miniforge3/envs/samapi/bin/python
+# -*- coding: utf-8 -*-
+
+"""
+JUMP Overview Images Retrieval Tool
+Retrieves overview images from phenaid.ardigen.com with all channels stacked together
+Uses the same functions as get_images but fetches smaller, pre-processed images
+"""
+
+import argparse
+import sys
+import os
+import json
+from pathlib import Path
+import requests
+from urllib.parse import urlparse
+import time
+
+def get_script_dir():
+    """Get the directory containing this script"""
+    return os.path.dirname(os.path.abspath(__file__))
+
+def download_overview_image(source, plate, well, site, output_dir=None, verbose=False):
+    """Download overview image from phenaid.ardigen.com"""
+    # Construct URL: https://phenaid.ardigen.com/static-jumpcpexplorer/images/{source}/{plate}/{well}_{site}.jpg
+    url = f"https://phenaid.ardigen.com/static-jumpcpexplorer/images/{source}/{plate}/{well}_{site}.jpg"
+    
+    try:
+        if verbose:
+            print(f"    Downloading {well}_site{site} from {url}")
+        
+        # Make HTTP request with timeout
+        response = requests.get(url, timeout=30)
+        response.raise_for_status()  # Raise exception for HTTP errors
+        
+        # Save image if output directory specified
+        if output_dir:
+            os.makedirs(output_dir, exist_ok=True)
+            filename = f"{plate}_{well}_site{site}_overview.jpg"
+            filepath = os.path.join(output_dir, filename)
+            
+            with open(filepath, 'wb') as f:
+                f.write(response.content)
+            
+            if verbose:
+                file_size = len(response.content) / 1024  # Size in KB
+                print(f"      Saved {filename} ({file_size:.1f} KB)")
+            
+            return response.content, filepath
+        
+        return response.content, None
+        
+    except requests.exceptions.RequestException as e:
+        if verbose:
+            print(f"      Error downloading {well}_site{site}: {e}")
+        return None, None
+    except Exception as e:
+        if verbose:
+            print(f"      Error processing {well}_site{site}: {e}")
+        return None, None
+
+def process_jsonl_file(jsonl_file, sites=None, output_dir=None, save_metadata=False, max_images=None, verbose=False):
+    """Process a JSON Lines file and retrieve overview images for each entry"""
+    try:
+        if not os.path.exists(jsonl_file):
+            print(f"Error: File {jsonl_file} not found")
+            return [], []
+        
+        if verbose:
+            print(f"Processing JSON Lines file: {jsonl_file}")
+        
+        # Read and parse the JSON Lines file
+        entries = []
+        with open(jsonl_file, 'r') as f:
+            for line_num, line in enumerate(f, 1):
+                line = line.strip()
+                if not line:
+                    continue
+                
+                try:
+                    entry = json.loads(line)
+                    entries.append(entry)
+                except json.JSONDecodeError as e:
+                    if verbose:
+                        print(f"Warning: Failed to parse line {line_num}: {e}")
+                    continue
+        
+        if verbose:
+            print(f"Found {len(entries)} valid entries in file")
+        
+        # Limit number of entries if specified
+        if max_images and len(entries) > max_images:
+            entries = entries[:max_images]
+            if verbose:
+                print(f"Limited to first {max_images} entries")
+        
+        # Default to all 9 sites if none specified
+        sites_list = sites
+        if sites_list is None:
+            sites_list = [str(i) for i in range(1, 10)]  # sites 1-9
+        elif isinstance(sites_list, (str, int)):
+            sites_list = [str(sites_list)]
+        else:
+            sites_list = [str(s) for s in sites_list]
+        
+        all_images = []
+        all_metadata = []
+        
+        # Process each entry
+        for i, entry in enumerate(entries):
+            try:
+                gene = entry.get('gene', 'N/A')
+                plate = entry.get('plate')
+                well = entry.get('well')
+                source = entry.get('source')
+                
+                if not all([plate, well, source]) or plate == 'N/A' or well == 'N/A' or source == 'N/A':
+                    if verbose:
+                        print(f"Warning: Entry {i+1} lacks sufficient coordinate information")
+                    continue
+                
+                if verbose:
+                    print(f"Processing {i+1}/{len(entries)}: {gene} at {source}/{plate}/{well}")
+                
+                # Get images for all specified sites
+                entry_images, entry_metadata = get_images_by_coordinates(
+                    source, None, plate, well,  # batch not needed for overview images
+                    sites=sites,
+                    output_dir=output_dir,
+                    save_metadata=False,
+                    verbose=verbose
+                )
+                
+                # Add gene information to metadata
+                for meta in entry_metadata:
+                    meta['gene'] = gene
+                    meta['entry_index'] = i
+                    meta['original_entry'] = entry
+                
+                if entry_images:
+                    all_images.extend(entry_images)
+                    all_metadata.extend(entry_metadata)
+                
+            except Exception as e:
+                if verbose:
+                    print(f"Error processing entry {i+1}: {e}")
+                continue
+        
+        # Save combined metadata if requested
+        if save_metadata and output_dir and all_metadata:
+            metadata_file = os.path.join(output_dir, "batch_overview_metadata.json")
+            with open(metadata_file, 'w') as f:
+                json.dump(all_metadata, f, indent=2)
+            if verbose:
+                print(f"Saved batch metadata: {metadata_file}")
+        
+        return all_images, all_metadata
+        
+    except Exception as e:
+        print(f"Error processing JSON Lines file: {e}")
+        return [], []
+
+def get_images_by_gene(gene_name, max_images=None, sites=None, output_dir=None, save_metadata=False, verbose=False):
+    """Get overview images for a specific gene by first getting location info"""
+    try:
+        from jump_portrait.fetch import get_item_location_info
+        import polars as pl
+        
+        # Default to all 9 sites if none specified
+        if sites is None:
+            sites = [str(i) for i in range(1, 10)]  # sites 1-9
+        elif isinstance(sites, (str, int)):
+            sites = [str(sites)]  # Convert single site to list
+        else:
+            sites = [str(s) for s in sites]  # Ensure all are strings
+        
+        if verbose:
+            print(f"Looking up gene: {gene_name}")
+            print(f"Sites: {', '.join(sites)}")
+        
+        # Get location information for the gene
+        location_df = get_item_location_info(gene_name)
+        
+        if location_df.height == 0:
+            if verbose:
+                print(f"No location data found for gene {gene_name}")
+            return [], []
+        
+        if verbose:
+            print(f"Found {location_df.height} locations for {gene_name}")
+        
+        # Limit number of locations if specified
+        if max_images and location_df.height > max_images:
+            location_df = location_df.head(max_images)
+            if verbose:
+                print(f"Limited to first {max_images} locations")
+        
+        # Get unique source/plate/well combinations
+        sub_location_df = location_df.select([
+            "Metadata_Source", "Metadata_Batch", "Metadata_Plate", "Metadata_Well"
+        ]).unique()
+        
+        if verbose:
+            print(f"Processing {sub_location_df.height} unique locations...")
+        
+        images = []
+        metadata_list = []
+        
+        # Process each unique location
+        for i, row in enumerate(sub_location_df.iter_rows(named=True)):
+            try:
+                source = row.get("Metadata_Source", "unknown")
+                batch = row.get("Metadata_Batch", "unknown")
+                plate = row.get("Metadata_Plate", "unknown") 
+                well = row.get("Metadata_Well", "unknown")
+                
+                if verbose:
+                    print(f"  Processing {i+1}/{sub_location_df.height}: {source}/{plate}/{well}")
+                
+                # Get overview images for this location
+                location_images_list, location_metadata_list = get_images_by_coordinates(
+                    source, batch, plate, well,
+                    sites=sites,
+                    output_dir=output_dir,
+                    save_metadata=False,
+                    verbose=verbose
+                )
+                
+                # Add gene information to each site's metadata
+                for meta in location_metadata_list:
+                    meta['gene'] = gene_name
+                
+                if location_images_list:
+                    images.extend(location_images_list)
+                    metadata_list.extend(location_metadata_list)
+            
+            except Exception as e:
+                if verbose:
+                    print(f"    Error processing location {i+1}: {e}")
+                continue
+        
+        # Save metadata if requested
+        if save_metadata and output_dir and metadata_list:
+            metadata_file = os.path.join(output_dir, f"{gene_name}_overview_metadata.json")
+            with open(metadata_file, 'w') as f:
+                json.dump(metadata_list, f, indent=2)
+            if verbose:
+                print(f"Saved metadata: {metadata_file}")
+        
+        return images, metadata_list
+        
+    except ImportError:
+        print("Error: jump-portrait not installed. Install with: pip install jump-portrait")
+        sys.exit(1)
+    except Exception as e:
+        print(f"Error getting overview images for gene {gene_name}: {e}")
+        return [], []
+
+def get_images_by_coordinates(source, batch, plate, well, sites=None, output_dir=None, save_metadata=False, verbose=False):
+    """Get overview images for specific plate/well coordinates"""
+    try:
+        # Default to all 9 sites if none specified
+        if sites is None:
+            sites = [str(i) for i in range(1, 10)]  # sites 1-9
+        elif isinstance(sites, (str, int)):
+            sites = [str(sites)]  # Convert single site to list
+        else:
+            sites = [str(s) for s in sites]  # Ensure all are strings
+            
+        if verbose:
+            print(f"    Getting overview images for: {source}/{plate}/{well}")
+            print(f"    Sites: {', '.join(sites)}")
+        
+        all_images = []
+        all_metadata = []
+        
+        for site in sites:
+            try:
+                # Download overview image
+                img_data, filepath = download_overview_image(
+                    source, plate, well, site, output_dir, verbose=verbose
+                )
+                
+                if img_data is not None:
+                    # Create metadata for this site
+                    site_metadata = {
+                        "source": source,
+                        "batch": batch if batch else "N/A",
+                        "plate": plate,
+                        "well": well,
+                        "site": str(site),
+                        "image_type": "overview",
+                        "channels": "all_stacked",
+                        "files": [filepath] if filepath else []
+                    }
+                    
+                    # Store image data (though it's already saved to file)
+                    site_images = {"overview": img_data}
+                    
+                    all_images.append(site_images)
+                    all_metadata.append(site_metadata)
+                    
+            except Exception as e:
+                if verbose:
+                    print(f"      Error processing site {site}: {e}")
+                continue
+        
+        # Save metadata if requested  
+        if save_metadata and output_dir and all_metadata:
+            metadata_file = os.path.join(output_dir, f"{plate}_{well}_overview_metadata.json")
+            with open(metadata_file, 'w') as f:
+                json.dump(all_metadata, f, indent=2)
+            if verbose:
+                print(f"    Saved metadata: {metadata_file}")
+        
+        return all_images, all_metadata
+        
+    except Exception as e:
+        print(f"Error getting overview images for {plate}/{well}: {e}")
+        return [], []
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Retrieve overview images from JUMP dataset (all channels stacked, smaller size)",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  # Get overview images by gene name
+  get_images_overview --gene BRCA1 --output-dir ./brca1_overview
+  get_images_overview --gene SERPINE1 --max-images 5 --verbose
+  
+  # Get images by plate/well coordinates  
+  get_images_overview --coordinates source_4 batch_1 BR00123615 K22 --output-dir ./images
+  get_images_overview --source source_4 --plate BR00123615 --well K22 --sites 1 2 3
+  
+  # Batch processing from JSON Lines file
+  get_images_overview --file results.jsonl --output-dir ./batch_overview --max-images 10
+  get_images_overview --file results.jsonl --save-metadata --verbose
+  
+  # Site selection options
+  get_images_overview --gene BRCA1 --sites 1 2 3  # Only sites 1, 2, 3
+  get_images_overview --file results.jsonl --sites 4 5  # Only sites 4, 5
+        """
+    )
+    
+    # Input options - gene name OR coordinates OR batch file
+    parser.add_argument("--gene", "-g", help="Gene name to retrieve images for")
+    parser.add_argument("--coordinates", "-c", type=str,
+                       help="Direct coordinates as comma-separated: 'source,batch,plate,well'")
+    parser.add_argument("--file", "-f", help="JSON Lines file with plate/well information (e.g., results.jsonl)")
+    
+    # Plate/well coordinate options (alternative to --coordinates)
+    coord_group = parser.add_argument_group("coordinate options", "Alternative way to specify coordinates")
+    coord_group.add_argument("--source", "-s", help="Source (e.g., source_4)")
+    coord_group.add_argument("--batch", "-b", help="Batch identifier")
+    coord_group.add_argument("--plate", "-p", help="Plate ID (e.g., BR00123615)")  
+    coord_group.add_argument("--well", "-w", help="Well coordinate (e.g., K22)")
+    
+    # Image options (simplified - no channels or correction since overview images have all channels stacked)
+    parser.add_argument("--sites", type=str, help="Site numbers to retrieve as comma-separated list (default: all sites 1-9, e.g. '1,2,3')")
+    parser.add_argument("--max-images", "-m", type=int,
+                       help="Maximum number of images to retrieve per gene")
+    
+    # Output options
+    parser.add_argument("--output-dir", "-o", help="Directory to save images")
+    parser.add_argument("--save-metadata", action="store_true", 
+                       help="Save metadata JSON file alongside images")
+    parser.add_argument("--verbose", "-v", action="store_true", help="Verbose output")
+    
+    args = parser.parse_args()
+    
+    # Validate input arguments - must have either gene OR coordinates OR file
+    has_gene = args.gene is not None
+    has_coordinates = args.coordinates is not None
+    has_individual_coords = all([args.source, args.plate, args.well])  # batch not required
+    has_file = args.file is not None
+    
+    input_count = sum([has_gene, has_coordinates, has_individual_coords, has_file])
+    
+    if input_count == 0:
+        print("Error: Must specify one of: --gene, --coordinates, --source/--plate/--well, or --file")
+        parser.print_help()
+        sys.exit(1)
+    
+    if input_count > 1:
+        print("Error: Can only specify one input method at a time")
+        sys.exit(1)
+    
+    # Parse coordinates
+    if args.coordinates:
+        coord_parts = [part.strip() for part in args.coordinates.split(',')]
+        if len(coord_parts) < 3 or len(coord_parts) > 4:
+            print("Error: Coordinates must be 3 or 4 comma-separated values: source,plate,well or source,batch,plate,well")
+            sys.exit(1)
+        if len(coord_parts) == 3:
+            coord_parts.insert(1, "unknown")  # Add batch as "unknown" if not provided
+        coordinates = coord_parts
+    elif has_individual_coords:
+        coordinates = [args.source, args.batch or "unknown", args.plate, args.well]
+    else:
+        coordinates = None
+    
+    # Parse sites parameter
+    sites_to_use = None
+    if args.sites:
+        sites_list = [site.strip() for site in args.sites.split(',') if site.strip()]
+        # Validate sites (should be 1-9)
+        invalid_sites = [site for site in sites_list if not (site.isdigit() and 1 <= int(site) <= 9)]
+        if invalid_sites:
+            print(f"Error: Invalid sites: {', '.join(invalid_sites)}. Sites must be numbers 1-9")
+            sys.exit(1)
+        sites_to_use = sites_list
+    
+    # Display configuration
+    if args.verbose:
+        print("JUMP Overview Images Retrieval Tool")
+        if args.gene:
+            print(f"   Gene: {args.gene}")
+        elif coordinates:
+            print(f"   Coordinates: {'/'.join(str(c) for c in coordinates)}")
+        elif args.file:
+            print(f"   Input File: {args.file}")
+        if sites_to_use:
+            print(f"   Sites: {', '.join(sites_to_use)}")
+        else:
+            print(f"   Sites: all (1-9)")
+        if args.max_images:
+            print(f"   Max Images: {args.max_images}")
+        if args.output_dir:
+            print(f"   Output Directory: {args.output_dir}")
+        print("")
+    
+    # Retrieve images
+    if args.gene:
+        # Get images by gene name
+        images, metadata = get_images_by_gene(
+            args.gene, 
+            max_images=args.max_images,
+            sites=sites_to_use,
+            output_dir=args.output_dir,
+            save_metadata=args.save_metadata,
+            verbose=args.verbose
+        )
+        
+        if images:
+            print(f"Successfully retrieved {len(images)} overview image sets for gene {args.gene}")
+        else:
+            print(f"No overview images found for gene {args.gene}")
+            
+    elif coordinates:
+        # Get images by coordinates
+        source, batch, plate, well = coordinates
+        images, metadata = get_images_by_coordinates(
+            source, batch, plate, well,
+            sites=sites_to_use,
+            output_dir=args.output_dir,
+            save_metadata=args.save_metadata,
+            verbose=args.verbose
+        )
+        
+        if images:
+            print(f"Successfully retrieved {len(images)} overview images for {plate}/{well}")
+        else:
+            print(f"No overview images found for {plate}/{well}")
+            
+    elif args.file:
+        # Process JSON Lines file
+        images, metadata = process_jsonl_file(
+            args.file,
+            sites=sites_to_use,
+            output_dir=args.output_dir,
+            save_metadata=args.save_metadata,
+            max_images=args.max_images,
+            verbose=args.verbose
+        )
+        
+        if images:
+            print(f"Successfully processed {len(images)} overview image sets from {args.file}")
+            unique_genes = set()
+            unique_plates = set()
+            for meta in metadata:
+                if 'gene' in meta and meta['gene'] != 'N/A':
+                    unique_genes.add(meta['gene'])
+                if 'plate' in meta:
+                    unique_plates.add(meta['plate'])
+            
+            if unique_genes:
+                print(f"  Genes: {', '.join(sorted(unique_genes))}")
+            if unique_plates:
+                print(f"  Plates processed: {len(unique_plates)}")
+        else:
+            print(f"No overview images retrieved from {args.file}")
+
+if __name__ == "__main__":
+    main()

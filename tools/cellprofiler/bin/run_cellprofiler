@@ -1,0 +1,90 @@
+#!/bin/bash
+
+# CellProfiler Pipeline Runner
+# Executes CellProfiler pipelines with clean output and file reporting
+
+main() {
+    # Check arguments
+    if [ $# -ne 3 ]; then
+        echo "Usage: run_cellprofiler <pipeline_file> <input_dir> <output_dir>"
+        return 1
+    fi
+
+    local pipeline_file="$1"
+    local input_dir="$2" 
+    local output_dir="$3"
+
+    # Validate inputs
+    if [ ! -f "$pipeline_file" ]; then
+        echo "Error: Pipeline file not found: $pipeline_file"
+        return 1
+    fi
+    
+    if [ ! -d "$input_dir" ]; then
+        echo "Error: Input directory not found: $input_dir"
+        return 1
+    fi
+    
+    # Create output directory
+    mkdir -p "$output_dir"
+    
+    # Convert to relative paths for cleaner display
+    local rel_pipeline=$(realpath --relative-to="$(pwd)" "$pipeline_file" 2>/dev/null || echo "$pipeline_file")
+    local rel_input=$(realpath --relative-to="$(pwd)" "$input_dir" 2>/dev/null || echo "$input_dir")
+    local rel_output=$(realpath --relative-to="$(pwd)" "$output_dir" 2>/dev/null || echo "$output_dir")
+    
+    # Display configuration
+    echo "🔬 CellProfiler Pipeline Runner"
+    echo "   Pipeline: $rel_pipeline"
+    echo "   Input:    $rel_input"
+    echo "   Output:   $rel_output"
+    echo ""
+    
+    # Record existing files before processing
+    local temp_before="/tmp/cp_before_$$"
+    find "$output_dir" -type f 2>/dev/null > "$temp_before" || touch "$temp_before"
+    
+    # Run CellProfiler with filtered output
+    echo "--- CellProfiler Output ---"
+    "$(which cellprofiler)" -c -r -p "$pipeline_file" -i "$input_dir" -o "$output_dir" 2>&1 | \
+        grep -v "^\[.*\]" | \
+        grep -v "^Starting CellProfiler" | \
+        sed '/^$/N;/^\n$/d'
+    echo "--- End CellProfiler Output ---"
+    echo ""
+    
+    local exit_code=${PIPESTATUS[0]}
+    
+    # Report results and new files
+    if [ $exit_code -eq 0 ]; then
+        echo "✅ Pipeline completed successfully"
+        
+        # Find and report new files
+        local temp_after="/tmp/cp_after_$$"
+        find "$output_dir" -type f 2>/dev/null > "$temp_after"
+        local new_files=$(comm -13 "$temp_before" "$temp_after")
+        local new_count=$(printf "%s" "$new_files" | grep -c . || true)
+        
+        if [ "$new_count" -gt 0 ]; then
+            echo "📁 Generated $new_count new files:"
+            echo "$new_files" | while read -r file; do
+                if [ -f "$file" ]; then
+                    local filename=$(basename "$file")
+                    local filesize=$(ls -lh "$file" | awk '{print $5}')
+                    echo "   • $filename ($filesize)"
+                fi
+            done
+        else
+            echo "📁 No new files generated"
+        fi
+        
+        rm -f "$temp_after"
+    else
+        echo "❌ Pipeline failed (exit code: $exit_code)"
+    fi
+    
+    rm -f "$temp_before"
+    return $exit_code
+}
+
+main "$@"

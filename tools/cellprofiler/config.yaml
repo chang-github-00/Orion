@@ -1,0 +1,17 @@
+tools:
+  run_cellprofiler:
+    signature: "run_cellprofiler <pipeline_file> <input_dir> <output_dir>"
+    docstring: "runs a CellProfiler pipeline file with specified input and output directories. Reports generated files and filters out Rosetta 2 messages. You need to make sure the the generated file does not already exists or there will be a JRE error."
+    arguments:
+      - name: pipeline_file
+        type: string
+        description: "path to the .cppipe pipeline file"
+        required: true
+      - name: input_dir
+        type: string
+        description: "directory containing input images"
+        required: true
+      - name: output_dir
+        type: string
+        description: "directory where output files will be saved"
+        required: true

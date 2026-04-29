@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+# view_page – view a single page from a PDF file as a base64-encoded PDF
+import base64
+import mimetypes
+import pathlib
+import sys
+from io import BytesIO
+
+# Try pypdf first, then fall back to PyPDF2
+try:
+    from pypdf import PdfReader, PdfWriter
+except Exception:
+    try:
+        from PyPDF2 import PdfReader, PdfWriter
+    except ImportError:
+        sys.exit("Error: pypdf or PyPDF2 is required. Install with: pip install pypdf")
+
+def encode_bytes_to_base64(data: bytes) -> str:
+    return base64.b64encode(data).decode('utf-8')
+
+VALID_MIME_TYPES = {
+    "application/pdf",
+}
+
+# Expect: view_page <pdf-file> [<page-number>]
+if len(sys.argv) not in (2, 3):
+    sys.exit("usage: view_page <pdf-file> [<page-number>]")
+
+pdf_path = pathlib.Path(sys.argv[1])
+page_num = 0
+if len(sys.argv) == 3:
+    try:
+        page_num = int(sys.argv[2])
+    except ValueError:
+        sys.exit("Error: <page-number> must be an integer (0-indexed)")
+    if page_num < 0:
+        sys.exit("Error: <page-number> must be >= 0 (0-indexed)")
+
+if not pdf_path.exists():
+    sys.exit(f"Error: File '{pdf_path}' does not exist")
+
+if not pdf_path.is_file():
+    sys.exit(f"Error: '{pdf_path}' is not a file")
+
+try:
+    mime = mimetypes.guess_type(pdf_path.name)[0]
+    if mime not in VALID_MIME_TYPES:
+        sys.exit(f"Error: Unsupported file type: {mime}. Valid types are: {', '.join(VALID_MIME_TYPES)}")
+
+    # Read source PDF
+    with pdf_path.open("rb") as f:
+        reader = PdfReader(f)
+        total_pages = len(reader.pages)
+
+        if total_pages == 0:
+            sys.exit("Error: PDF has no pages")
+
+        if page_num >= total_pages:
+            sys.exit(f"Error: <page-number> out of range. PDF has {total_pages} pages (0..{total_pages - 1})")
+
+        # Extract a single page into a new PDF in-memory
+        writer = PdfWriter()
+        writer.add_page(reader.pages[page_num])
+
+        buf = BytesIO()
+        writer.write(buf)
+        buf.seek(0)
+        page_pdf_bytes = buf.read()
+
+    # Base64-encode the single-page PDF and emit a markdown snippet
+    b64 = encode_bytes_to_base64(page_pdf_bytes)
+    alt = f"{pdf_path.as_posix()}#page={page_num}"
+    print(
+        f"![{alt}](data:application/pdf;base64,{b64})\n\n---\n\n"
+        f"*I must analyze this PDF page and write a structured summary listing the key points in the next step.*"
+    )
+
+except Exception as e:
+    sys.exit(f"Error processing PDF: {e}")

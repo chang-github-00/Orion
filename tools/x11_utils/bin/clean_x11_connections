@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+import os
+import subprocess
+import gc
+import time
+import psutil
+import argparse
+
+def get_x11_client_count():
+    """Get current X11 client count using various methods"""
+    methods = [
+        # Method 1: xlsclients (most accurate)
+        lambda: len(subprocess.run(['xlsclients'], capture_output=True, text=True).stdout.strip().split('\n')) if subprocess.run(['xlsclients'], capture_output=True).returncode == 0 else None,
+        
+        # Method 2: lsof on X11 socket
+        lambda: len(subprocess.run(['lsof', '/tmp/.X11-unix/X0'], capture_output=True, text=True).stdout.strip().split('\n')) - 1 if subprocess.run(['lsof', '/tmp/.X11-unix/X0'], capture_output=True).returncode == 0 else None,
+        
+        # Method 3: netstat socket count
+        lambda: len([line for line in subprocess.run(['netstat', '-x'], capture_output=True, text=True).stdout.split('\n') if 'X11' in line]) if subprocess.run(['netstat', '-x'], capture_output=True).returncode == 0 else None
+    ]
+    
+    for method in methods:
+        try:
+            count = method()
+            if count is not None and count > 0:
+                return count
+        except Exception:
+            continue
+    
+    return 0
+
+def force_python_gc():
+    """Force aggressive Python garbage collection"""
+    print("🗑️  Running Python garbage collection...")
+    for i in range(3):
+        collected = gc.collect()
+        if collected > 0:
+            print(f"   ✓ Collected {collected} objects (cycle {i+1})")
+        time.sleep(0.1)
+
+def cleanup_pyautogui_connections():
+    """Clean up PyAutoGUI-specific X11 connections"""
+    print("🔧 Cleaning up PyAutoGUI connections...")
+    
+    # Try to clean up PyAutoGUI internal state
+    cleanup_code = """
+import gc
+import sys
+
+# Clean up PyAutoGUI if imported
+if 'pyautogui' in sys.modules:
+    pyautogui = sys.modules['pyautogui']
+    
+    # Close display connection if it exists
+    if hasattr(pyautogui, '_display'):
+        try:
+            pyautogui._display.close()
+            delattr(pyautogui, '_display')
+            print("   ✓ Closed PyAutoGUI display connection")
+        except:
+            pass
+    
+    # Clean up other PyAutoGUI internals
+    for attr in ['_pyautogui_x11', '_display', 'platformModule']:
+        if hasattr(pyautogui, attr):
+            try:
+                delattr(pyautogui, attr)
+            except:
+                pass
+
+# Clean up Xlib connections
+if 'Xlib' in sys.modules:
+    xlib = sys.modules['Xlib']
+    if hasattr(xlib, 'display') and hasattr(xlib.display, '_displays'):
+        try:
+            for display in xlib.display._displays.values():
+                display.close()
+            xlib.display._displays.clear()
+            print("   ✓ Closed Xlib display connections")
+        except:
+            pass
+
+gc.collect()
+"""
+    
+    try:
+        exec(cleanup_code)
+        print("   ✓ PyAutoGUI connections cleaned")
+    except Exception as e:
+        print(f"   ⚠️  Could not clean PyAutoGUI connections: {e}")
+
+def kill_hanging_x11_processes():
+    """Kill processes that might be hanging onto X11 connections"""
+    print("🔍 Looking for hanging X11 processes...")
+    
+    suspicious_patterns = [
+        'pyautogui',
+        'python.*x11',
+        'python.*display',
+        'idle_x11',
+        'zombie.*x11'
+    ]
+    
+    killed_count = 0
+    for proc in psutil.process_iter(['pid', 'name', 'cmdline']):
+        try:
+            cmdline = ' '.join(proc.info['cmdline'] or [])
+            for pattern in suspicious_patterns:
+                if pattern.lower() in cmdline.lower() or pattern.lower() in proc.info['name'].lower():
+                    print(f"   🎯 Found suspicious process: {proc.info['name']} (PID: {proc.info['pid']})")
+                    proc.terminate()
+                    killed_count += 1
+                    break
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    
+    if killed_count > 0:
+        print(f"   ✓ Terminated {killed_count} suspicious processes")
+        time.sleep(1)  # Give processes time to clean up
+    else:
+        print("   ✓ No suspicious processes found")
+
+def reset_x11_environment():
+    """Reset X11 environment variables and connections"""
+    print("🔄 Resetting X11 environment...")
+    
+    # Validate DISPLAY variable
+    display = os.environ.get('DISPLAY', ':0')
+    print(f"   📺 Current DISPLAY: {display}")
+    
+    # Test basic X11 connectivity
+    try:
+        result = subprocess.run(['xdpyinfo'], capture_output=True, timeout=5)
+        if result.returncode == 0:
+            print("   ✓ X11 display connection is working")
+        else:
+            print(f"   ⚠️  X11 display connection issue: {result.stderr.decode()}")
+    except subprocess.TimeoutExpired:
+        print("   ⚠️  X11 display connection timeout")
+    except FileNotFoundError:
+        print("   ⚠️  xdpyinfo not found, cannot test X11 connection")
+
+def increase_x11_limits():
+    """Attempt to increase X11 client limits"""
+    print("📈 Attempting to increase X11 client limits...")
+    
+    try:
+        # Try to increase using xset (if available)
+        result = subprocess.run(['xset', 'c', '1024'], capture_output=True)
+        if result.returncode == 0:
+            print("   ✓ Increased X11 client limit to 1024")
+        else:
+            print("   ⚠️  Could not increase X11 limit via xset")
+    except FileNotFoundError:
+        print("   ⚠️  xset not found, cannot increase limits")
+
+def full_cleanup(aggressive=False):
+    """Perform comprehensive X11 cleanup"""
+    print("🧹 Starting comprehensive X11 cleanup...")
+    
+    # Get initial client count
+    initial_count = get_x11_client_count()
+    print(f"📊 Initial X11 client count: {initial_count}")
+    
+    # Step 1: Python garbage collection
+    force_python_gc()
+    
+    # Step 2: Clean up PyAutoGUI specifically
+    cleanup_pyautogui_connections()
+    
+    # Step 3: Kill hanging processes (if aggressive)
+    if aggressive:
+        kill_hanging_x11_processes()
+    
+    # Step 4: Reset X11 environment
+    reset_x11_environment()
+    
+    # Step 5: Try to increase limits
+    increase_x11_limits()
+    
+    # Get final count
+    time.sleep(1)
+    final_count = get_x11_client_count()
+    print(f"📊 Final X11 client count: {final_count}")
+    
+    if final_count < initial_count:
+        print(f"✅ Successfully reduced X11 clients by {initial_count - final_count}")
+    elif final_count == initial_count:
+        print("ℹ️  X11 client count unchanged (may already be optimal)")
+    else:
+        print(f"⚠️  X11 client count increased by {final_count - initial_count}")
+    
+    return final_count
+
+def monitor_x11_usage():
+    """Monitor X11 usage and provide recommendations"""
+    count = get_x11_client_count()
+    print(f"📊 Current X11 client count: {count}")
+    
+    if count == 0:
+        print("ℹ️  No X11 clients detected or monitoring tools unavailable")
+    elif count < 20:
+        print("✅ X11 usage is low - no action needed")
+    else:
+        print("🚨 Critical X11 usage - immediate cleanup required!")
+        return True  # Indicate cleanup needed
+    
+    return False
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Clean up X11 connections and prevent client limit issues",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  # Monitor X11 usage
+  clean_x11_connections --mode monitor
+  
+  # Basic cleanup
+  clean_x11_connections --mode clean
+  
+  # Aggressive cleanup (kills hanging processes)
+  clean_x11_connections --mode aggressive
+  
+  # Monitor and auto-clean if needed
+  clean_x11_connections --mode auto-clean
+        """
+    )
+    
+    parser.add_argument('--mode', '-m', 
+                       choices=['monitor', 'clean', 'aggressive', 'auto-clean'],
+                       default='monitor',
+                       help='Operation mode: monitor (check usage), clean (basic cleanup), aggressive (kill processes), auto-clean (monitor and clean if needed)')
+    
+    args = parser.parse_args()
+    
+    if args.mode == 'monitor':
+        monitor_x11_usage()
+    elif args.mode == 'clean':
+        full_cleanup(aggressive=False)
+    elif args.mode == 'aggressive':
+        full_cleanup(aggressive=True)
+    elif args.mode == 'auto-clean':
+        needs_cleanup = monitor_x11_usage()
+        if needs_cleanup:
+            print("\n🚨 High X11 usage detected, starting automatic cleanup...")
+            full_cleanup(aggressive=False)
+
+if __name__ == "__main__":
+    main()

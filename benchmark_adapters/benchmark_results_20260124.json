@@ -1,0 +1,75 @@
+{
+  "generated_at": "2026-01-24T16:43:45.935375",
+  "model": "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+  "benchmark_date": "2026-01-24",
+  "agents": {
+    "spatialagent": {
+      "benchmarks": {
+        "microvqa": {
+          "num_problems": 51,
+          "total_passed": 20,
+          "avg_score": 0.5098,
+          "pass_rate": 0.3922
+        },
+        "dbqa": {
+          "num_problems": 50,
+          "total_passed": 10,
+          "avg_score": 0.2,
+          "pass_rate": 0.2
+        },
+        "litqa2": {
+          "num_problems": 50,
+          "total_passed": 18,
+          "avg_score": 0.36,
+          "pass_rate": 0.36
+        },
+        "figqa": {
+          "num_problems": 50,
+          "total_passed": 12,
+          "avg_score": 0.24,
+          "pass_rate": 0.24
+        }
+      },
+      "overall": {
+        "total_problems": 201,
+        "total_passed": 60,
+        "avg_score": 0.3284,
+        "pass_rate": 0.2985
+      }
+    },
+    "biomni": {
+      "benchmarks": {
+        "microvqa": {
+          "num_problems": 51,
+          "total_passed": 16,
+          "avg_score": 0.5049,
+          "pass_rate": 0.3137
+        },
+        "dbqa": {
+          "num_problems": 50,
+          "total_passed": 14,
+          "avg_score": 0.28,
+          "pass_rate": 0.28
+        },
+        "litqa2": {
+          "num_problems": 50,
+          "total_passed": 6,
+          "avg_score": 0.12,
+          "pass_rate": 0.12
+        },
+        "figqa": {
+          "num_problems": 50,
+          "total_passed": 3,
+          "avg_score": 0.06,
+          "pass_rate": 0.06
+        }
+      },
+      "overall": {
+        "total_problems": 201,
+        "total_passed": 39,
+        "avg_score": 0.2425,
+        "pass_rate": 0.194
+      }
+    }
+  }
+}

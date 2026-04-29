@@ -1,0 +1,17 @@
+tools:
+  clean_x11_connections:
+    signature: |
+      clean_x11_connections [--mode <mode>]
+    docstring: >
+      Clean up X11 connections and prevent client limit issues, especially for PyAutoGUI usage.
+      
+      Monitors X11 client usage, performs garbage collection, cleans up PyAutoGUI display connections,
+      and can terminate hanging processes. Useful for preventing "Maximum number of clients reached" 
+      errors when running GUI automation scripts in loops.
+    arguments:
+      - name: mode
+        type: string
+        enum: ["monitor", "clean", "aggressive", "auto-clean"]
+        description: "Operation mode: monitor (check usage), clean (basic cleanup), aggressive (kill processes), auto-clean (monitor and clean if needed)"
+        required: false
+        argument_format: "--mode {{value}}"

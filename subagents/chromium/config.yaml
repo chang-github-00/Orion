@@ -1,0 +1,18 @@
+tools:
+  chromium:
+    signature: "[GUI] chromium <websites> <instruction> <mode>"
+    docstring: "GUI-based Chromium browser subagent that can launch one or more websites and perform interactive web automation tasks through the graphical interface. The subagent can navigate websites, interact with web elements, fill forms, and perform various web-based tasks based on natural language instructions."
+    arguments:
+      - name: websites
+        type: string
+        description: "One or more websites to launch (space-separated URLs or website names, e.g., 'google.com youtube.com' or 'https://example.com https://test.com')"
+        required: true
+      - name: instruction
+        type: string
+        description: "Natural language instruction for the browser subagent describing what task to perform on the websites (e.g., 'search for information about AI', 'navigate to login page and fill credentials', 'compare products on different sites')"
+        required: true
+      - name: mode
+        type: string
+        description: "Session mode - 'continue' to keep previous browser session with open websites or 'new' to start fresh browser session"
+        required: true
+        default: "continue"

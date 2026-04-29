@@ -1,0 +1,784 @@
+#!/home/user/miniforge3/envs/samapi/bin/python
+# -*- coding: utf-8 -*-
+
+"""
+JUMP Image Retrieval Tool
+Retrieves Cell Painting images based on gene names or plate/well coordinates
+Uses jump-portrait library for image fetching
+"""
+
+import argparse
+import sys
+import os
+import json
+from pathlib import Path
+import numpy as np
+from PIL import Image
+import csv
+import shutil
+import time
+from functools import wraps
+
+# Add the bin directory to sys.path to import local jump_portrait package
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+def retry_on_error(max_retries=2, delay=1.0):
+    """Decorator to retry a function call with exponential backoff on error"""
+    def decorator(func):
+        @wraps(func)
+        def wrapper(*args, **kwargs):
+            last_error = None
+            for attempt in range(max_retries + 1):  # +1 for initial attempt
+                try:
+                    return func(*args, **kwargs)
+                except Exception as e:
+                    last_error = e
+                    if attempt < max_retries:  # Don't sleep on last attempt
+                        time.sleep(delay * (2 ** attempt))  # Exponential backoff
+                    continue
+            
+            # All retries failed, print error and re-raise
+            print(f"Error after {max_retries + 1} attempts: {last_error}")
+            raise last_error
+        return wrapper
+    return decorator
+
+@retry_on_error(max_retries=2)
+def get_jump_image_with_retry(source, batch, plate, well, channel, site, correction):
+    """Wrapper for get_jump_image with retry logic"""
+    from jump_portrait.fetch import get_jump_image
+    return get_jump_image(source, batch, plate, well, channel, site, correction)
+
+@retry_on_error(max_retries=2)  
+def get_jump_image_batch_with_retry(location_df, channels, sites, correction, verbose=False):
+    """Wrapper for get_jump_image_batch with retry logic"""
+    from jump_portrait.fetch import get_jump_image_batch
+    return get_jump_image_batch(location_df, channels, sites, correction, verbose=verbose)
+
+def get_script_dir():
+    """Get the directory containing this script"""
+    return os.path.dirname(os.path.abspath(__file__))
+
+def lookup_plate_info(plate_id, csv_file_path=None):
+    """Look up source and batch information for a given plate ID from plate.csv"""
+    if csv_file_path is None:
+        script_dir = get_script_dir()
+        csv_file_path = os.path.join(os.path.dirname(script_dir), 'data', 'plate.csv')
+    
+    # Capitalize plate ID for lookup
+    plate_id = plate_id.upper()
+    
+    try:
+        with open(csv_file_path, 'r') as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                if row['Metadata_Plate'].upper() == plate_id:
+                    return {
+                        'source': row['Metadata_Source'],
+                        'batch': row['Metadata_Batch'],
+                        'plate': row['Metadata_Plate']
+                    }
+        return None
+    except FileNotFoundError:
+        print(f"Error: Plate data file not found: {csv_file_path}")
+        return None
+    except Exception as e:
+        print(f"Error reading plate data: {e}")
+        return None
+
+def process_jsonl_file(jsonl_file, channels=None, correction="Illum", sites=None, output_dir=None, save_metadata=False, max_images=None, verbose=False):
+    """Process a JSON Lines file and retrieve images for each entry"""
+    try:
+        if not os.path.exists(jsonl_file):
+            print(f"Error: File {jsonl_file} not found")
+            return [], []
+        
+        if channels is None:
+            channels = ["DNA"]
+        
+        if verbose:
+            print(f"Processing JSON Lines file: {jsonl_file}")
+        
+        # Read and parse the JSON Lines file
+        entries = []
+        with open(jsonl_file, 'r') as f:
+            for line_num, line in enumerate(f, 1):
+                line = line.strip()
+                if not line:
+                    continue
+                
+                try:
+                    entry = json.loads(line)
+                    entries.append(entry)
+                except json.JSONDecodeError as e:
+                    if verbose:
+                        print(f"Warning: Failed to parse line {line_num}: {e}")
+                    continue
+        
+        if verbose:
+            print(f"Found {len(entries)} valid entries in file")
+        
+        # Limit number of entries if specified
+        if max_images and len(entries) > max_images:
+            entries = entries[:max_images]
+            if verbose:
+                print(f"Limited to first {max_images} entries")
+        
+        all_images = []
+        all_metadata = []
+        
+        # Map jump-portrait coordinate systems
+        from jump_portrait.fetch import get_item_location_info
+        
+        # Group entries by gene to batch process location lookups
+        gene_entries = {}
+        direct_coord_entries = []
+        
+        for i, entry in enumerate(entries):
+            gene = entry.get('gene')
+            plate = entry.get('plate')
+            well = entry.get('well')
+            source = entry.get('source')
+            
+            if gene and gene != 'N/A':
+                if gene not in gene_entries:
+                    gene_entries[gene] = []
+                gene_entries[gene].append((i, entry))
+            elif plate and well and plate != 'N/A' and well != 'N/A':
+                direct_coord_entries.append((i, entry))
+            else:
+                if verbose:
+                    print(f"Warning: Entry {i+1} lacks sufficient coordinate information")
+        
+        # Process gene-based entries using batch processing for efficiency
+        for gene, gene_entry_list in gene_entries.items():
+            try:
+                if verbose:
+                    print(f"Getting location info for gene {gene} ({len(gene_entry_list)} entries)")
+                
+                location_df = get_item_location_info(gene)
+                
+                if location_df.height == 0:
+                    if verbose:
+                        print(f"  No location data found for gene {gene}")
+                    continue
+                
+                # Collect all unique target locations for this gene
+                locations_to_fetch = []
+                entry_location_map = {}  # Maps (plate, well) to list of entries
+                
+                for entry_idx, entry in gene_entry_list:
+                    target_plate = entry.get('plate')
+                    target_well = entry.get('well')
+                    
+                    # Filter location data to match the specific plate/well if provided
+                    filtered_locations = location_df
+                    if target_plate and target_plate != 'N/A':
+                        filtered_locations = filtered_locations.filter(
+                            filtered_locations['Metadata_Plate'] == target_plate
+                        )
+                    if target_well and target_well != 'N/A':
+                        filtered_locations = filtered_locations.filter(
+                            filtered_locations['Metadata_Well'] == target_well
+                        )
+                    
+                    if filtered_locations.height == 0:
+                        if verbose:
+                            print(f"  No matching location for {gene} at {target_plate}/{target_well}")
+                        continue
+                    
+                    # Get the first matching location
+                    location = filtered_locations.row(0, named=True)
+                    source_val = location.get("Metadata_Source", "unknown")
+                    batch_val = location.get("Metadata_Batch", "unknown")
+                    plate_val = location.get("Metadata_Plate", target_plate)
+                    well_val = location.get("Metadata_Well", target_well)
+                    
+                    # Track this location
+                    location_key = (plate_val, well_val)
+                    location_info = {
+                        "Metadata_Source": source_val,
+                        "Metadata_Batch": batch_val,
+                        "Metadata_Plate": plate_val,
+                        "Metadata_Well": well_val
+                    }
+                    
+                    if location_key not in entry_location_map:
+                        entry_location_map[location_key] = []
+                        locations_to_fetch.append(location_info)
+                    
+                    entry_location_map[location_key].append((entry_idx, entry))
+                
+                if not locations_to_fetch:
+                    continue
+                
+                # Create dataframe for batch processing
+                import polars as pl
+                location_df_batch = pl.DataFrame(locations_to_fetch)
+                
+                # Default to all 9 sites if none specified  
+                sites_list = sites
+                if sites_list is None:
+                    sites_list = [str(i) for i in range(1, 10)]  # sites 1-9
+                elif isinstance(sites_list, (str, int)):
+                    sites_list = [str(sites_list)]
+                else:
+                    sites_list = [str(s) for s in sites_list]
+                
+                if verbose:
+                    print(f"  Batch processing {len(locations_to_fetch)} unique locations for {gene}...")
+                
+                # Fall back to individual processing to ensure correctness
+                # TODO: Fix batch processing later
+                for location_info in locations_to_fetch:
+                    try:
+                        source_val = location_info["Metadata_Source"]
+                        batch_val = location_info["Metadata_Batch"]
+                        plate_val = location_info["Metadata_Plate"]
+                        well_val = location_info["Metadata_Well"]
+                        
+                        images, metadata = get_images_by_coordinates(
+                            source_val, batch_val, plate_val, well_val,
+                            channels=channels, correction=correction, sites=sites,
+                            output_dir=output_dir, save_metadata=False, verbose=False
+                        )
+                        
+                        if images:
+                            location_key = (plate_val, well_val)
+                            matching_entries = entry_location_map.get(location_key, [])
+                            
+                            for meta in metadata:
+                                for entry_idx, entry in matching_entries:
+                                    meta_copy = meta.copy()
+                                    meta_copy['gene'] = gene
+                                    meta_copy['entry_index'] = entry_idx
+                                    meta_copy['original_entry'] = entry
+                                    all_metadata.append(meta_copy)
+                            
+                            all_images.extend(images)
+                    except Exception as e:
+                        continue
+                
+                if verbose and locations_to_fetch:
+                    print(f"  Retrieved images for {gene} using individual processing")
+                        
+                    
+            except Exception as e:
+                if verbose:
+                    print(f"  Error processing gene {gene}: {e}")
+                continue
+        
+        # Process direct coordinate entries (those without gene info or where we have explicit coordinates)
+        for entry_idx, entry in direct_coord_entries:
+            try:
+                plate = entry.get('plate')
+                well = entry.get('well') 
+                source_val = entry.get('source', 'unknown')
+                
+                # We need to determine batch - this is tricky without gene lookup
+                # For now, we'll skip entries that don't have all coordinate info
+                if verbose:
+                    print(f"Warning: Cannot process entry {entry_idx+1} - missing batch information for direct coordinates")
+                continue
+                
+            except Exception as e:
+                if verbose:
+                    print(f"  Error processing entry {entry_idx+1}: {e}")
+                continue
+        
+        # Save combined metadata if requested
+        if save_metadata and output_dir and all_metadata:
+            metadata_file = os.path.join(output_dir, f"batch_metadata.json")
+            with open(metadata_file, 'w') as f:
+                json.dump(all_metadata, f, indent=2)
+            if verbose:
+                print(f"Saved batch metadata: {metadata_file}")
+        
+        return all_images, all_metadata
+        
+    except Exception as e:
+        print(f"Error processing JSON Lines file: {e}")
+        return [], []
+
+def get_images_by_gene(gene_name, channels=None, max_images=None, correction="Illum", sites=None, output_dir=None, save_metadata=False, verbose=False):
+    """Get images for a specific gene using jump-portrait batch processing"""
+    try:
+        from jump_portrait.fetch import get_item_location_info
+        import polars as pl
+        
+        if channels is None:
+            channels = ["DNA"]
+        
+        # Default to all 9 sites if none specified
+        if sites is None:
+            sites = [str(i) for i in range(1, 10)]  # sites 1-9
+        elif isinstance(sites, (str, int)):
+            sites = [str(sites)]  # Convert single site to list
+        else:
+            sites = [str(s) for s in sites]  # Ensure all are strings
+        
+        if verbose:
+            print(f"Looking up gene: {gene_name}")
+            print(f"Channels: {', '.join(channels)}")
+            print(f"Sites: {', '.join(sites)}")
+            print(f"Correction: {correction}")
+        
+        # Get location information for the gene
+        location_df = get_item_location_info(gene_name)
+        
+        if location_df.height == 0:
+            if verbose:
+                print(f"No location data found for gene {gene_name}")
+            return [], []
+        
+        if verbose:
+            print(f"Found {location_df.height} locations for {gene_name}")
+        
+        # Limit number of locations if specified
+        if max_images and location_df.height > max_images:
+            location_df = location_df.head(max_images)
+            if verbose:
+                print(f"Limited to first {max_images} locations")
+        
+        # Prepare data for batch processing - get unique source/batch/plate/well combinations
+        sub_location_df = location_df.select(["Metadata_Source", "Metadata_Batch", "Metadata_Plate", "Metadata_Well"]).unique()
+        
+        if verbose:
+            print(f"Batch processing {sub_location_df.height} unique locations...")
+        
+        # Skip batch processing for large datasets to avoid missing file issues
+        # Use individual processing which has better error handling
+        if sub_location_df.height > 3:
+            if verbose:
+                print(f"  Using individual processing for {sub_location_df.height} locations to handle missing files gracefully...")
+            use_individual = True
+        else:
+            # Try batch processing for small datasets
+            use_individual = False
+            try:
+                iterable, img_list = get_jump_image_batch_with_retry(
+                    sub_location_df, 
+                    channels, 
+                    sites, 
+                    correction, 
+                    verbose=verbose
+                )
+                
+                if verbose:
+                    print(f"  Batch retrieved {len(img_list)} images for processing...")
+                
+                # Process the batch results
+                images = []
+                metadata_list = []
+                
+                # Group images by location and site
+                location_site_images = {}  # Key: (source, batch, plate, well, site), Value: {channel: img}
+                
+                for i, (metadata_tuple, img) in enumerate(zip(iterable, img_list)):
+                    if img is None:
+                        continue
+                        
+                    # Extract metadata from the tuple
+                    # The tuple contains: (source, batch, plate, well, channel, site, correction)
+                    if len(metadata_tuple) >= 6:
+                        meta_source, meta_batch, meta_plate, meta_well, meta_channel, meta_site = metadata_tuple[:6]
+                        
+                        # Create location key
+                        location_key = (meta_source, meta_batch, meta_plate, meta_well, str(meta_site))
+                        
+                        if location_key not in location_site_images:
+                            location_site_images[location_key] = {}
+                        
+                        # Add this channel's image
+                        location_site_images[location_key][meta_channel] = img
+                
+                # Convert grouped images back to the expected format
+                for (source, batch, plate, well, site), site_images in location_site_images.items():
+                    # Create site metadata
+                    site_metadata = {
+                        "gene": gene_name,
+                        "source": source,
+                        "batch": batch,
+                        "plate": plate,
+                        "well": well,
+                        "site": str(site),
+                        "channels": list(site_images.keys()),
+                        "files": []
+                    }
+                    
+                    # Save images if output directory specified
+                    if output_dir:
+                        for channel, img in site_images.items():
+                            try:
+                                os.makedirs(output_dir, exist_ok=True)
+                                filename = f"{gene_name}_{plate}_{well}_site{site}_{channel}.tiff"
+                                filepath = os.path.join(output_dir, filename)
+                                
+                                # Convert to PIL Image and save
+                                if img.dtype != np.uint8:
+                                    # Normalize to 8-bit if needed
+                                    img_norm = ((img - img.min()) / (img.max() - img.min()) * 255).astype(np.uint8)
+                                else:
+                                    img_norm = img
+                                
+                                pil_img = Image.fromarray(img_norm)
+                                pil_img.save(filepath)
+                                site_metadata["files"].append(filepath)
+                                
+                            except Exception as e:
+                                if verbose:
+                                    print(f"    Error saving {channel} for site {site}: {e}")
+                                continue
+                    
+                    images.append(site_images)
+                    metadata_list.append(site_metadata)
+                
+                if verbose:
+                    total_sites = len(location_site_images)
+                    print(f"  Processed {total_sites} site/location combinations")
+                
+                return images, metadata_list
+                
+            except Exception as e:
+                if verbose:
+                    print(f"  Batch processing failed ({str(e)[:100]}...), falling back to individual processing")
+                use_individual = True
+        
+        # Individual processing with robust error handling
+        images = []
+        metadata_list = []
+        successful_locations = 0
+        
+        for i, row in enumerate(sub_location_df.iter_rows(named=True)):
+            try:
+                source = row.get("Metadata_Source", "unknown")
+                batch = row.get("Metadata_Batch", "unknown")
+                plate = row.get("Metadata_Plate", "unknown") 
+                well = row.get("Metadata_Well", "unknown")
+                
+                if verbose:
+                    print(f"    Processing {i+1}/{sub_location_df.height}: {source}/{batch}/{plate}/{well}")
+                
+                # Get images for this location using the coordinate function (with individual error handling)
+                location_images_list, location_metadata_list = get_images_by_coordinates(
+                    source, batch, plate, well,
+                    channels=channels, correction=correction, sites=sites,
+                    output_dir=output_dir, save_metadata=False, verbose=False  # Reduce verbosity for cleaner output
+                )
+                
+                # Add gene information to each site's metadata
+                for meta in location_metadata_list:
+                    meta['gene'] = gene_name
+                
+                if location_images_list:
+                    images.extend(location_images_list)
+                    metadata_list.extend(location_metadata_list)
+                    successful_locations += 1
+                    if verbose:
+                        print(f"      ✓ Retrieved {len(location_images_list)} sites for {plate}/{well}")
+                elif verbose:
+                    print(f"      ✗ No images found for {plate}/{well} with {correction} correction")
+            
+            except Exception as e:
+                if verbose:
+                    print(f"      ✗ Error processing {plate}/{well}: {str(e)[:50]}...")
+                continue
+        
+        if verbose:
+            print(f"  Individual processing completed: {successful_locations}/{sub_location_df.height} locations successful, {len(images)} image sets retrieved")
+        
+        return images, metadata_list
+        
+    except ImportError:
+        print("Error: jump-portrait not installed. Install with: pip install jump-portrait")
+        sys.exit(1)
+    except Exception as e:
+        print(f"Error getting images for gene {gene_name}: {e}")
+        return [], []
+
+def get_images_by_coordinates(source, batch, plate, well, channels=None, correction="Illum", sites=None, output_dir=None, save_metadata=False, verbose=False, max_images=9, cache_dir=None):
+    """Get images for specific plate/well coordinates using jump-portrait"""
+    try:
+        # Set default cache directory
+        if cache_dir is None:
+            cache_dir = os.path.expanduser("~/Documents/images_cache")
+
+        if channels is None:
+            channels = ["DNA"]
+        
+        # Default to all 9 sites if none specified
+        if sites is None:
+            sites = [str(i) for i in range(1, 10)]  # sites 1-9
+        elif isinstance(sites, (str, int)):
+            sites = [str(sites)]  # Convert single site to list
+        else:
+            sites = [str(s) for s in sites]  # Ensure all are strings
+            
+        if len(sites) > max_images if max_images else 9:
+            # randomly select sites if exceeding max_images
+            import random
+            sites = random.sample(sites, max_images)
+            
+        if verbose:
+            print(f"Getting images for: {source}/{batch}/{plate}/{well}")
+            print(f"Sites: {', '.join(sites)}")
+            print(f"Channels: {', '.join(channels)}")
+            print(f"Correction: {correction}")
+        
+        all_images = []
+        all_metadata = []
+        
+        for site in sites:
+            try:
+                site_images = {}
+                site_metadata = {
+                    "source": source,
+                    "batch": batch, 
+                    "plate": plate,
+                    "well": well,
+                    "site": str(site),
+                    "channels": [],
+                    "files": []
+                }
+                
+                for channel in channels:
+                    try:
+                        filename = f"{plate}_{well}_site{site}_{channel}.tiff"
+                        cache_filepath = os.path.join(cache_dir, filename)
+
+                        # Check cache first: if file exists, copy to output and skip download
+                        if os.path.exists(cache_filepath):
+                            if verbose:
+                                print(f"    Cache hit: {filename}")
+                            site_images[channel] = True  # Mark as available without loading into memory
+                            site_metadata["channels"].append(channel)
+                            if output_dir:
+                                os.makedirs(output_dir, exist_ok=True)
+                                filepath = os.path.join(output_dir, filename)
+                                shutil.copy2(cache_filepath, filepath)
+                                site_metadata["files"].append(filepath)
+                            continue
+
+                        # Cache miss: download the image
+                        img = None
+                        try:
+                            img = get_jump_image_with_retry(source, batch, plate, well, channel, site, correction)
+                        except Exception as img_error:
+                            # Handle specific errors from get_jump_image (like missing files)
+                            if verbose and "No such file" not in str(img_error):
+                                print(f"    Warning: Could not get {channel} image for site {site}: {str(img_error)[:50]}...")
+                            continue
+
+                        if img is not None:
+                            site_images[channel] = img
+                            site_metadata["channels"].append(channel)
+
+                            # Normalize for saving
+                            if img.dtype != np.uint8:
+                                img_norm = ((img - img.min()) / (img.max() - img.min()) * 255).astype(np.uint8)
+                            else:
+                                img_norm = img
+
+                            # Save to cache
+                            try:
+                                os.makedirs(cache_dir, exist_ok=True)
+                                Image.fromarray(img_norm).save(cache_filepath)
+                                if verbose:
+                                    print(f"    Cached: {filename}")
+                            except Exception as cache_err:
+                                if verbose:
+                                    print(f"    Warning: Could not save to cache: {cache_err}")
+
+                            # Save to output directory
+                            if output_dir:
+                                try:
+                                    os.makedirs(output_dir, exist_ok=True)
+                                    filepath = os.path.join(output_dir, filename)
+                                    Image.fromarray(img_norm).save(filepath)
+                                    site_metadata["files"].append(filepath)
+                                    if verbose:
+                                        print(f"    Saved site {site} {channel}: {filename}")
+                                except Exception as save_error:
+                                    if verbose:
+                                        print(f"    Error saving {channel} for site {site}: {save_error}")
+                                    continue
+
+                    except Exception as e:
+                        # Catch any other unexpected errors
+                        if verbose:
+                            print(f"    Unexpected error getting site {site} {channel}: {str(e)[:50]}...")
+                        continue
+                
+                if site_images:  # Only add if we got some images for this site
+                    all_images.append(site_images)
+                    all_metadata.append(site_metadata)
+                    
+            except Exception as e:
+                if verbose:
+                    print(f"  Error processing site {site}: {e}")
+                continue
+        
+        # Save metadata if requested  
+        if save_metadata and output_dir and all_metadata:
+            metadata_file = os.path.join(output_dir, f"{plate}_{well}_all_sites_metadata.json")
+            with open(metadata_file, 'w') as f:
+                json.dump(all_metadata, f, indent=2)
+            if verbose:
+                print(f"Saved metadata: {metadata_file}")
+        
+        return all_images, all_metadata
+        
+    except ImportError:
+        print("Error: jump-portrait not installed. Install with: pip install jump-portrait")
+        sys.exit(1)
+    except Exception as e:
+        print(f"Error getting images for {plate}/{well}: {e}")
+        return [], []
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Retrieve Cell Painting images from JUMP dataset by coordinates",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  # Get images by plate/well coordinates
+  get_images --plate BR00123615 --well K22 --source source_4 --batch Batch1 --channels "DNA,AGP" --output-dir ./images
+  get_images --coordinates "BR00123615,K22" --channels DNA --sites "1,2,3,4,5,6" --output-dir ./images
+  get_images --coordinates "source_4,Batch1,BR00123615,K22" --channels "DNA,ER,AGP,Mito,RNA" --correction Illum --save-metadata --output-dir ./images
+
+  # Multiple channels and site selection
+  get_images --plate BR00123615 --well K22 --source source_4 --batch Batch1 --channels "DNA,ER,AGP,Mito,RNA" --sites "1,2,3" --output-dir ./images
+  get_images --coordinates "BR00123615,K22" --channels DNA --output-dir ./images --save-metadata --verbose
+        """
+    )
+
+    # Coordinate input options
+    parser.add_argument("--coordinates", "-c", type=str,
+                       help="Direct coordinates as comma-separated: 'plate,well' (looks up source/batch from data) or 'source,batch,plate,well' (full coordinates)")
+
+    # Plate/well coordinate options (alternative to --coordinates)
+    coord_group = parser.add_argument_group("coordinate options", "Alternative way to specify coordinates")
+    coord_group.add_argument("--source", "-s", help="Source (e.g., source_4)")
+    coord_group.add_argument("--batch", "-b", help="Batch identifier")
+    coord_group.add_argument("--plate", "-p", help="Plate ID (e.g., BR00123615)")
+    coord_group.add_argument("--well", "-w", help="Well coordinate (e.g., K22)")
+    
+    # Image options
+    parser.add_argument("--channels", type=str, default="DNA",
+                       help="Channels to retrieve as comma-separated list (default: DNA, e.g. 'DNA,ER,AGP')")
+    parser.add_argument("--correction", choices=["Orig", "Illum"], default="Illum",
+                       help="Image correction type (default: Illum)")
+    parser.add_argument("--sites", type=str, help="Site numbers to retrieve as comma-separated list (default: all sites 1-9, e.g. '1,2,3')")
+    parser.add_argument("--site", type=str, help="Single site number (legacy option, use --sites instead)")
+    
+    # Output options
+    parser.add_argument("--output-dir", "-o", help="Directory to save images")
+    parser.add_argument("--save-metadata", action="store_true", 
+                       help="Save metadata JSON file alongside images")
+    parser.add_argument("--verbose", "-v", action="store_true", help="Verbose output")
+    
+    args = parser.parse_args()
+    
+    # Parse comma-separated channels string into list
+    valid_channels = ["DNA", "ER", "AGP", "Mito", "RNA", "Brightfield"]
+    if isinstance(args.channels, str):
+        channels_list = [ch.strip() for ch in args.channels.split(',') if ch.strip()]
+        # Validate channels
+        invalid_channels = [ch for ch in channels_list if ch not in valid_channels]
+        if invalid_channels:
+            print(f"Error: Invalid channels: {', '.join(invalid_channels)}")
+            print(f"Valid channels: {', '.join(valid_channels)}")
+            sys.exit(1)
+        args.channels = channels_list
+    elif not isinstance(args.channels, list):
+        args.channels = ["DNA"]  # fallback
+    
+    # Validate input arguments - must have coordinates
+    has_coordinates = args.coordinates is not None
+    has_individual_coords = all([args.source, args.batch, args.plate, args.well])
+
+    input_count = sum([has_coordinates, has_individual_coords])
+
+    if input_count == 0:
+        print("Error: Must specify coordinates using either --coordinates or --source/--batch/--plate/--well")
+        parser.print_help()
+        sys.exit(1)
+
+    if input_count > 1:
+        print("Error: Can only specify one coordinate input method at a time")
+        sys.exit(1)
+    
+    # Parse coordinates
+    if args.coordinates:
+        coord_parts = [part.strip() for part in args.coordinates.split(',')]
+        if len(coord_parts) == 2:
+            # New format: plate,well
+            plate_id, well = coord_parts
+            plate_info = lookup_plate_info(plate_id)
+            if plate_info is None:
+                print(f"Error: Plate {plate_id.upper()} not found in plate data")
+                sys.exit(1)
+            coordinates = [plate_info['source'], plate_info['batch'], plate_info['plate'], well]
+        elif len(coord_parts) == 4:
+            # Legacy format: source,batch,plate,well
+            coordinates = coord_parts
+        else:
+            print("Error: Coordinates must be either 2 values (plate,well) or 4 values (source,batch,plate,well)")
+            sys.exit(1)
+    elif has_individual_coords:
+        coordinates = [args.source, args.batch, args.plate, args.well]
+    else:
+        coordinates = None
+    
+    # Parse sites parameter
+    sites_to_use = None
+    if args.sites:
+        sites_list = [site.strip() for site in args.sites.split(',') if site.strip()]
+        # Validate sites (should be 1-9)
+        invalid_sites = [site for site in sites_list if not (site.isdigit() and 1 <= int(site) <= 9)]
+        if invalid_sites:
+            print(f"Error: Invalid sites: {', '.join(invalid_sites)}. Sites must be numbers 1-9")
+            sys.exit(1)
+        sites_to_use = sites_list
+    elif args.site:
+        if not (args.site.isdigit() and 1 <= int(args.site) <= 9):
+            print(f"Error: Invalid site: {args.site}. Site must be a number 1-9")
+            sys.exit(1)
+        sites_to_use = [args.site]
+    # If neither specified, sites_to_use stays None (meaning all sites)
+    
+    # Display configuration
+    if args.verbose:
+        print("JUMP Image Retrieval Tool")
+        print(f"   Coordinates: {'/'.join(coordinates)}")
+        print(f"   Channels: {', '.join(args.channels)}")
+        print(f"   Correction: {args.correction}")
+        if sites_to_use:
+            print(f"   Sites: {', '.join(sites_to_use)}")
+        else:
+            print(f"   Sites: all (1-9)")
+        if args.output_dir:
+            print(f"   Output Directory: {args.output_dir}")
+        print("")
+
+    # Retrieve images by coordinates
+    source, batch, plate, well = coordinates
+    images, metadata = get_images_by_coordinates(
+        source, batch, plate, well,
+        channels=args.channels,
+        correction=args.correction,
+        sites=sites_to_use,
+        output_dir=args.output_dir,
+        save_metadata=args.save_metadata,
+        verbose=args.verbose
+    )
+
+    if images:
+        print(f"Successfully retrieved {len(images)} image site(s) for {plate}/{well}")
+        if images[0]:
+            print(f"  Channels: {', '.join(images[0].keys())}")
+    else:
+        print(f"No images found for {plate}/{well}")
+
+if __name__ == "__main__":
+    main()

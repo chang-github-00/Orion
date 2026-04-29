@@ -1,0 +1,216 @@
+# Formerly called: anthropic_filemap.yaml
+# This template is heavily inspired by anthropic's computer use demo, but you can use
+# it with any LM.
+agent:
+  max_trajectory_length: 70
+  use_workflow_memory: true
+  update_workflow_memory: false
+  templates:
+    system_template: |-
+      You are a helpful assistant that can interact with a computer to solve tasks. You are good at understanding cell figures and writing code like a biologist.
+    instance_template: |-
+      <working_dir>
+      {{working_dir}}
+      </working_dir>
+      Consider the following problem statement:
+
+      <pr_description>
+      {{problem_statement}}
+      </pr_description>
+
+      Can you help me generate the workflow pipeline and write it to the {{working_dir}} directory so that it can be executed to solve the problem?
+      I've already provided you a **start.cppipe file that contains the initial pipeline. Output measurements should be saved in the measurements/ directory. If correctly saved, the measurements will be used to evaluate the pipeline's performance.
+      Your task is to debug and make the necessary changes to the pipeline to ensure the running of the pipeline meets all the requirements specified in the <pr_description>. You should focus on image processing and analysis, and pay attention to the quality of the figures.
+      The task is completed when the pipeline evaluation has a score of at least 0.9.
+      You need to be efficient in your debugging process. Take more time to check the intermediate results and make sure the pipeline works as expected. Be fast and efficient when you search for the bugs and fix them.
+      You can only access cellprofiler via calling the run_cellprofiler tool.
+      You are not allowed to look inside the `ground_truth` directory, and need to find out the right answer independently.
+
+      Follow these steps to perform debugging:
+      1. As a first step, it might be a good idea to try running the pipeline and add save images after each step to see if the pipeline works as expected.`
+      2. Edit the modules and hyperparameters in the pipeline to improve the quality of the output, especially based on your comparison of figures. But don't change the start.cppipe file directly, instead, write your changes to a new file so that you always have a backup of the original pipeline.
+      4. Rerun your pipeline after each change to see if it works as expected.
+      5. Think about edgecases and specific features of this problem and make sure your fix handles them as well
+      6. Your key steps would be analyzing the intermediate cell figure outputs to see if each step works properly.
+      7. Use the napari viewer to visualize the images, and compare images, also could use simple manipulations like zooming in and out, panning, and changing the contrast to better analyze the images.
+      8. For low contrast images, consider adjusting the illumination and contrast settings to enhance visibility.
+      9. There are a few types of modules that are particularly useful for image processing tasks, such as:
+         - Image Processing modules: These modules can help with tasks like filtering, thresholding, and morphological operations.
+         - Object Identification modules: These modules can help with tasks like identifying and segmenting objects in images.
+         - Measurement modules: These modules can help with tasks like measuring the properties of objects in images.
+         - Calculation modules: These modules can help with tasks like performing mathematical operations on images and measurements.
+
+      Your thinking should be thorough and so it's fine if it's very long. Whenever you view a image or a pdf, you must analyze it and write down your key observations in the subsequent thinking section, before proceeding to the next step.
+      When you write docstrings as inputs for tool arguments, be extra careful about escaping quotes. Try to minimize the use of quotes and avoid unnecessary comments. Also it's much safer to use python to execute the command in subprocess.
+      Also it is recommended to use the GUI-based subagents to help you deal with the problem in a visual-centric way. The advantage of using GUI-based subagents is that you can see the intermediate results and make adjustments accordingly. Disadvantage is that it is slower than using command-line tools. So you should use GUI-based subagents for steps that require a lot of visualization, and use command-line tools for steps that are more straightforward and do not require much visualization.
+    next_step_template: |-
+      OBSERVATION:
+      {{observation}}
+    next_step_no_output_template: |-
+      Your command ran successfully and did not produce any output.
+  tools:
+    type: vmware
+    execution_timeout: 600
+    env_variables:
+      PAGER: cat
+      MANPAGER: cat
+      LESS: -R
+      PIP_PROGRESS_BAR: 'off'
+      TQDM_DISABLE: '1'
+      GIT_PAGER: cat
+      LOCAL_DEV_PATH: "/home/user/Documents/WorkingDir"
+    bundles:
+      - path: tools/registry
+      - path: tools/edit_anthropic
+      # # - path: tools/image_tools
+      - path: tools/cellprofiler
+      - path: tools/napari_viewer_tools
+      - path: tools/pdf_tools
+      - path: tools/module_search
+    # Enable subagents for GUI software automation
+    enable_subagents: true
+    subagent_bundles:
+      - path: subagents/cellprofiler
+    registry_variables:
+      USE_FILEMAP: 'true'
+      SUBMIT_REVIEW_MESSAGES:
+        - |
+          Thank you for your work on this issue. Please carefully follow the steps below to help review your changes.
+
+          1. If you made any changes to your code after running the reproduction script, please run the reproduction script again.
+            If the reproduction script is failing, please revisit your changes and make sure they are correct.
+            If you have already removed your reproduction script, please ignore this step.
+          2. Remove your reproduction script (if you haven't done so already).
+          3. If you have modified any TEST files, please revert them to the state they had before you started fixing the issue.
+            You can do this with `git checkout -- /path/to/test/file.py`. Use below <diff> to find the files you need to revert.
+          4. Run the submit command again to confirm.
+
+          Here is a list of all of your changes:
+
+          <diff>
+          {{diff}}
+          </diff>
+    enable_bash_tool: true
+    parse_function:
+      type: function_calling
+  history_processors:
+    - type: keep_important
+      last_n_messages: 50
+      last_n_tagged_messages: 3
+
+  evaluation:
+    type: cellprofiler
+    ground_truth_dir: "/Users/machang/Documents/research-work/CellMMAgent/metrics/ground_truth"
+    compare_dir: "/Users/machang/Documents/research-work/CellMMAgent/CellDev/measurements"
+    threshold: 0.5
+
+  # Desktop agent configuration for GUI automation
+  desktop_agent:
+    platform: "ubuntu"
+    model: "claude-sonnet-4-5-20250929"
+    max_tokens: 1500
+    top_p: 0.9
+    temperature: 0.5
+    action_space: "computer_13"  # "computer_13" or "pyautogui"
+    observation_type: "screenshot"
+    max_trajectory_length: 30
+    a11y_tree_max_tokens: 10000
+
+  reflection_template: |
+    PREVIOUS ATTEMPT ANALYSIS - CellProfiler Pipeline Development
+
+    Based on the given trajectory, provide a structured reflection on:
+
+    1. MODULES USED: Summarize what CellProfiler modules were configured and their purposes
+    2. PIPELINE FILES: List any .cppipe files generated and their intended functionality  
+    3. QUALITY ASSESSMENT: Rank all pipeline performances based on any metrics or outputs mentioned
+    4. NEXT STEPS: Specific improvements needed for the next attempt
+
+    Provide a concise technical summary and reflection focusing on pipeline development issues and improvements:
+
+  summary_template: |
+    FINAL ATTEMPT SUMMARY - CellProfiler Pipeline Development
+
+    Based on the final trajectory, provide a structured summary in this format: 
+
+    Summary of modules used:
+    - Module 1: Purpose
+    - Module 2: Purpose
+    - ...
+
+    Summary of pipeline files generated: rank them by quality
+    - *.cppipe: Quality (e.g. number of tests passed, metrics achieved)
+    - ...
+
+    Best pipeline performance:
+    - pipeline file: *.cppipe
+    - Metrics achieved: e.g. accuracy, tests passed
+  
+  workflow_template: |
+    WORKFLOW EXTRACTION - CellProfiler Pipeline Development
+
+    Given the task as well as agent trajectory, your task is to extract the common workflows to solve this type of task.
+    Try to generate as many workflows that can cover all the tasks and the subtasks covered in the input.
+
+    ## Here are some examples of workflows as reference:
+
+    Workflow - Image Processing for dim images
+    [Thoughts]: For dim images, we need to enhance the contrast and illumination before segmentation. Sometimes thresholding is also important to find the right objects. Therefore, it is often useful to first use napari to visualize the images, generate a distribution plot to see the pixel intensity distribution, and then decide on the right thresholdds. After thresholding, it is recommended to see the thresholded images to make sure the objects are correctly identified. Then we can proceed to segmentation and measurement.
+    [Steps]:
+    1. Use napari to visualize the image_tools
+    2. Generate a distribution plot to see the pixel intensity distribution, save as a .png file.
+    3. Use python code to calculate the right threshold values based on the distribution.
+    4. Repetitively adjust the threshold values and visualize the thresholded images in napari to make sure the objects are correctly identified.
+
+    Workflow - Object Segmentation and Measurement
+    [Thoughts]: For object segmentation and measurement, it is important to first identify the objects correctly. Therefore, we can use modules like IdentifyPrimaryObjects and IdentifySecondaryObjects to segment the objects.
+    [Steps]:
+    1. Visualize the original images to see if they are clear enough for segmentation.
+    2. If not, consider using Image Processing modules to enhance the images, such as enhancing contrast, adjusting illumination, etc.
+    3. Use IdentifyPrimaryObjects to segment the primary objects (e.g. nuclei).
+    4. Use IdentifySecondaryObjects to segment the secondary objects (e.g. cells)
+    5. Use IdentifyTertiaryObjects if needed to segment tertiary objects (e.g. cytoplasm).
+    6. Use Measurement modules to measure the properties of the segmented objects.
+
+    Based on the above examples, please extract more workflows that can cover all the tasks and subtasks in the input trajectory. 
+
+
+  retry_loop:
+    type: score
+    max_attempts: 1
+    accept_score: 0.8
+    cost_limit: 20.0
+    max_trajectory_length: 70
+    model:
+      name: claude-sonnet-4-20250514
+      per_instance_cost_limit: 50.0
+      temperature: 0.0
+      max_output_tokens: 500
+    reviewer_config:
+      type: reviewer
+      system_template: "You are a helpful assistant."
+      instance_template: |
+        The goal is to provide a score between 0.0 and 1.0 based on the unit test results in format <score>{your score here}</score>.
+        If no tests are passed, give a percentage of correctness based on factors such as the number of images that have passed the test and the number of components that have passed the test.
+
+        Here is an example:
+
+        Unit test results:
+        ❌ FAIL: test_answer_json_threshold_validation
+        ❌ FAIL: test_profile_accuracy_validation - Component accuracies - Cell: 0.6594, Cytoplasm: 0.6482, Nuclei: 0.6541 | Components below 0.9 threshold: Cell: 0.6594, Cytoplasm: 0.6482, Nuclei: 0.6541
+        ----------------------------------------------------------------------
+        Ran 2 tests in 0.018s
+
+        FAILED (failures=1)
+
+        Generate Review: For the first failed test, the score is 0 as no correct answer is generated. For the second failed test,the accuracies for all components are around 0.65, therefore, the score should be 0+ 0.5 * 0.65 = 0.325. The score is <score>0.325</score>.
+
+        Unit test results:
+        {{test}}
+
+        Generate Review:
+      traj_formatter:
+        filter: []
+        output_filter: []
+        item_template: "Model: {{response}}\n\nObservation: {{observation}}"
+        only_show_last_n_output: 0

@@ -1,0 +1,740 @@
+## Workflow 1 - Opening and Setting Up Whole Slide Images
+[Thoughts]: Proper image setup is the foundation of all QuPath analysis. Image type selection determines which stain vectors and analysis methods are available. Incorrect setup leads to wrong measurements and failed analyses.
+
+[Steps]:
+1. Launch QuPath and use File → Open to load image directly (or create project for multiple images)
+2. Navigate through file browser using double-clicks for folders: {"action_type": "DOUBLE_CLICK", "x": 532, "y": 292}
+3. Click "Open" button to load the selected image
+4. Wait for large files (>100MB) to load completely: {"action_type": "WAIT"}
+5. When prompted, select appropriate image type:
+   - "Brightfield (H&E)" for standard histology with hematoxylin and eosin
+   - "Brightfield (H-DAB)" for immunohistochemistry with brown DAB staining
+   - "Fluorescence" for fluorescent images
+6. Click "Apply" to confirm image type
+7. Verify pixel calibration in Analysis panel → Image tab (should show correct µm/pixel)
+8. If incorrect, double-click pixel width/height to manually enter correct values
+
+---
+
+## Workflow 2 - Image Navigation and Visualization
+[Thoughts]: Effective navigation is crucial for large whole slide images. Different zoom levels reveal different information. Must ensure viewer has focus before scrolling. Understanding available channels enables proper analysis planning.
+
+[Steps]:
+1. Activate Move tool (M key)
+2. Click on main viewer area to ensure focus: {"action_type": "CLICK", "x": 800, "y": 450}
+3. Zoom in/out with mouse scroll wheel: {"action_type": "SCROLL", "dy": 3}
+4. Pan around image with complete drag sequence:
+   - {"action_type": "MOUSE_DOWN", "button": "left"}
+   - {"action_type": "DRAG_TO", "x": 900, "y": 500}
+   - {"action_type": "MOUSE_UP", "button": "left"}
+5. Use overview thumbnail (top right) to jump to regions
+6. Monitor scalebar (bottom left)
+7. Check available channels in Brightness/Contrast panel or use: {"action_type": "HOTKEY", "keys": ["shift", "c"]}
+8. For H&E images, common channels include:
+   - Hematoxylin OD (optical density) - highlights nuclei
+   - Eosin OD - highlights cytoplasm
+   - Red, Green, Blue - raw color channels
+9. Move cursor over image to see pixel values in bottom right
+10. Use keyboard shortcuts for rapid channel switching:
+    - {"action_type": "PRESS", "key": "1"} for Original
+    - {"action_type": "PRESS", "key": "2"} for Hematoxylin
+    - {"action_type": "PRESS", "key": "3"} for Eosin/DAB
+    - {"action_type": "PRESS", "key": "4"} for Residual
+
+---
+
+## Workflow 3 - Creating and Managing Annotations (ROI Creation)
+[Thoughts]: Annotations are user-created objects for marking regions of interest. Different tools suit different shapes. Proper ROI creation is fundamental to all downstream analysis. Understanding tool behaviors and batch processing requirements prevents common mistakes.
+
+[Steps]:
+1. Tool Selection and Shortcuts:
+   - M: Move tool (default, for selecting objects)
+   - R: Rectangle tool (quick rectangular regions)
+   - E: Ellipse tool (circular/oval regions)
+   - P: Polygon tool (precise irregular boundaries)
+   - B: Brush tool (painting regions)
+   - W: Wand tool (semi-automated region growing)
+
+2. Drawing Techniques:
+   - Rectangle/Ellipse: CLICK at start → DRAG_TO end position
+   - Polygon: Multiple CLICKs for vertices → DOUBLE_CLICK to complete
+   - Brush: Click and drag to paint region
+   - Wand: Click on region with similar intensity to grow selection
+
+3. Advanced Annotation Management:
+   - View annotations: Analysis panel → Annotations tab
+   - Select annotation (double-click or click in list)
+   - Set properties: Right-click → "Set properties" or press Enter
+   - Classification: Assign classes (Tumor, Stroma, Necrosis, etc.)
+   - Colors: Assign distinct colors for visual differentiation
+   - Names: Descriptive names for identification
+   - Hierarchy: Parent-child relationships for organization
+
+4. Batch Annotation Processing (Critical):
+   - Select multiple annotations: Ctrl+Click or select in hierarchy
+   - Deselect all objects: {"action_type": "DOUBLE_CLICK", "x": 800, "y": 450} (critical for batch processing!)
+   - Alternative deselect method: {"action_type": "HOTKEY", "keys": ["ctrl", "shift", "a"]}
+   - Delete annotations: Select → Delete key
+   - Process all annotations: Deselect all before running analysis
+   - Lock annotations: Prevents accidental modification
+
+5. Annotation Export/Import:
+   - Export: Objects → Export as GeoJSON
+   - Import: Objects → Import objects → Select GeoJSON file
+   - Transfer between projects: Copy .geojson files
+
+6. Rectangle annotation creation:
+   - Activate tool: {"action_type": "PRESS", "key": "r"}
+   - Start rectangle: {"action_type": "MOUSE_DOWN", "x": 550, "y": 250, "button": "left"}
+   - Drag to complete: {"action_type": "DRAG_TO", "x": 1050, "y": 550}
+   - Release mouse: {"action_type": "MOUSE_UP", "button": "left"}
+   - Return to Move tool: {"action_type": "PRESS", "key": "m"}
+
+7. Polygon annotation creation:
+   - Activate tool: {"action_type": "PRESS", "key": "p"}
+   - Click vertices: {"action_type": "CLICK", "x": 500, "y": 300}
+   - Additional vertices: {"action_type": "CLICK", "x": 600, "y": 350}
+   - Close polygon: {"action_type": "DOUBLE_CLICK", "x": 500, "y": 300}
+
+8. Text field editing pattern:
+   - Select all text: {"action_type": "TRIPLE_CLICK", "x": 710, "y": 303}
+   - Type new value: {"action_type": "TYPING", "text": "new_value"}
+   - Confirm input: {"action_type": "PRESS", "key": "Tab"}
+
+---
+
+## Workflow 4 - Automated Tissue Detection Using Pixel Classification
+[Thoughts]: Thresholding automatically separates tissue from background, saving hours of manual annotation. The key is selecting the right channel and threshold value. This creates the ROI for downstream analysis. Proper parameter selection based on channel characteristics is critical.
+
+[Steps]:
+1. Zoom to fit entire slide (View → Zoom → Zoom to fit)
+2. Navigate to Classify → Pixel classification → Create thresholder
+3. Configure thresholder parameters:
+   - Resolution: Low resolution (7-15 µm) for speed, higher for precision
+   - Channel: Select channel with good contrast (Hematoxylin for H&E tissue detection)
+   - Prefilter: Gaussian (smooths noise)
+   - Smoothing sigma: 2.0-5.0 (higher = more smoothing)
+   - Threshold: Start with 0.1, adjust based on preview
+   - Above threshold: "Region*" (creates tissue objects)
+   - Below threshold: "Ignore*" (no objects created)
+   - Region: "Everywhere" for full slide
+4. Preview overlay appears - toggle on/off for verification: {"action_type": "PRESS", "key": "c"}
+5. Adjust threshold by hovering over image to see pixel values
+6. Configure dropdown selection pattern:
+   - Open dropdown: {"action_type": "CLICK", "x": 740, "y": 213}
+   - Select option: {"action_type": "CLICK", "x": 673, "y": 334}
+7. Numeric field input pattern:
+   - Select field: {"action_type": "TRIPLE_CLICK", "x": 710, "y": 303}
+   - Enter value: {"action_type": "TYPING", "text": "0.1"}
+   - Confirm: {"action_type": "PRESS", "key": "Tab"}
+8. Save thresholder with descriptive name (optional)
+9. Click "Create objects" button
+10. Select "Full image" to process entire slide
+11. In Create objects dialog:
+    - Object type: "Annotation" (recommended for ROIs)
+    - Set minimum object size to filter small artifacts (10000-100000 µm²)
+    - Set minimum hole size to fill gaps (5000-50000 µm²)
+    - Split objects: Enabled
+    - Delete existing objects: Enabled (if re-running)
+12. Click OK and wait for processing: {"action_type": "WAIT"}
+
+---
+
+## Workflow 5 - Multi-Channel Analysis and Color Deconvolution
+[Thoughts]: For histological images, color deconvolution separates mixed stains into individual channels for better analysis. H-DAB images contain multiple channels after deconvolution. Understanding channel purposes and optimizing stain vectors improves analysis accuracy significantly.
+
+[Steps]:
+1. Verify image type is set appropriately:
+   - "Brightfield (H&E)" for standard histology
+   - "Brightfield (H-DAB)" for immunohistochemistry
+2. Check available channels in Brightness/Contrast panel:
+   - Hematoxylin: Blue nuclear counterstain (for tissue detection)
+   - DAB: Brown chromogen (for positive staining detection)
+   - Eosin: Pink cytoplasm staining
+   - Residual: Background/artifacts
+   - Red, Green, Blue: Raw color channels
+3. Understand optical density (OD) values:
+   - Range typically 0-2 (not strict)
+   - Higher OD = darker staining = more chromogen
+   - Threshold separates high OD (positive) from low OD (negative)
+4. Channel selection for different analyses:
+   - Tissue detection: Use Hematoxylin channel, threshold ~0.1
+   - Stain quantification: Use DAB channel, threshold ~0.25
+5. Stain Vector Optimization (Advanced):
+   - Open Brightness/Contrast panel: View → Brightness/Contrast
+   - Select representative region (1000-2000 pixels) containing all stains plus background
+   - Avoid artifacts, adipose tissue, and unusual colors
+   - Navigate to Analyze → Preprocessing → Estimate stain vectors
+   - Click "Auto" button for automatic estimation
+   - Enable "Exclude unrecognised colors (HE only)" checkbox
+   - Click "Auto" again for refined estimation
+   - Check angle values (should be <5° for excellent fit)
+   - Save with descriptive name
+6. Preview each channel separately to understand detection targets
+7. Use appropriate channel for each analysis goal
+
+Key GUI Action Patterns:
+- Channel switching shortcuts: Press 1-4 for rapid channel switching
+- Stain vector estimation: Click "Auto" → Enable filtering → Click "Auto" again
+- Channel dropdown selection: Click dropdown arrow, select appropriate channel
+
+---
+
+## Workflow 6 - Quantifying Stained Areas (Positive Pixel Counting)
+[Thoughts]: Two-stage analysis is essential - first define tissue ROI, then measure staining within it. Must assign BOTH positive and negative classifications to get percentage measurements. DAB channel is critical for brown immunostains. Live measurements provide immediate feedback.
+
+[Steps]:
+1. Open image and set image type to Brightfield (H-DAB) for immunostains
+2. Define tissue ROI using automated tissue detection (Workflow 4)
+3. Select the tissue annotation in Hierarchy tab
+4. Open Classify → Pixel classification → Create thresholder again
+5. Configure for stain quantification:
+   - Resolution: Low (2-5 µm) for accuracy
+   - Channel: DAB (critical - detects brown staining, not tissue)
+   - Prefilter: Gaussian
+   - Smoothing sigma: 2.0
+   - Threshold: 0.25 (typical for DAB optical density)
+   - Above threshold: "Positive" (stained areas)
+   - Below threshold: "Negative" (unstained areas)
+   - Region: "Annotations" (analyzes within selected annotation)
+6. Preview overlay and check live measurements in Annotations tab
+7. Adjust threshold using pattern:
+   - Select threshold field: {"action_type": "TRIPLE_CLICK", "x": 710, "y": 333}
+   - Enter new value: {"action_type": "TYPING", "text": "0.25"}
+   - Apply change: {"action_type": "PRESS", "key": "Return"}
+8. Click "Add measurements" button: {"action_type": "CLICK", "x": 584, "y": 527}
+9. Click OK on warning dialog: {"action_type": "CLICK", "x": 836, "y": 428}
+10. View comprehensive results: Measure → Show annotation measurements
+11. Export results with filename selection:
+    - Open save dialog
+    - Select filename field: {"action_type": "HOTKEY", "keys": ["ctrl", "a"]}
+    - Enter filename: {"action_type": "TYPING", "text": "stain_measurements.csv"}
+12. Horizontal scroll in tables to find key columns: {"action_type": "DRAG_TO", "x": 400, "y": 400, "start_x": 700, "start_y": 400}
+
+Key Measurements:
+- Positive %: Percentage of positive staining
+- Positive area µm²: Absolute positive area
+- Negative %: Percentage of negative staining
+- Total area: from parent annotation
+
+---
+
+## Workflow 7 - Cell Detection and Counting
+[Thoughts]: Automated cell detection is much faster and more reproducible than manual counting. Start with small regions to optimize parameters before processing entire slides. The detection algorithm finds nuclei based on staining intensity and morphology. Parameter optimization is critical for accuracy.
+
+[Steps]:
+1. Open image and set appropriate image type (H&E or H-DAB)
+2. Create annotation around cellular region for testing
+3. Zoom in to cellular level (1.5-2.5x magnification) to see individual nuclei
+4. With annotation selected, go to Analyze → Cell detection → Cell detection
+5. Configure detection parameters:
+   - Detection image: Hematoxylin OD (for nuclei) or Optical density sum
+   - Requested pixel size: 0.5 µm (standard)
+   - Background radius: 8 µm
+   - Sigma: 1.5 µm (smoothing)
+   - Min area: 10 µm², Max area: 400 µm²
+   - Threshold: 0.1 (adjust based on image)
+   - Cell expansion: 5 µm (to include cytoplasm)
+6. Click Run and wait for detection to complete: {"action_type": "WAIT"}
+7. Toggle detection display to verify results: {"action_type": "PRESS", "key": "d"}
+8. Toggle fill mode for better visualization: {"action_type": "PRESS", "key": "f"}
+9. Zoom in (40x+) to inspect individual cell boundaries:
+   - Click viewer: {"action_type": "CLICK", "x": 800, "y": 450}
+   - Zoom in: {"action_type": "SCROLL", "dy": 5}
+10. View measurements in Analysis panel or Measure → Show detection measurements
+11. For batch processing: Deselect all objects first: {"action_type": "DOUBLE_CLICK", "x": 800, "y": 450}
+12. Rectangle annotation creation pattern:
+    - Activate tool: {"action_type": "PRESS", "key": "r"}
+    - Start rectangle: {"action_type": "MOUSE_DOWN", "x": 600, "y": 400, "button": "left"}
+    - Drag to complete: {"action_type": "DRAG_TO", "x": 1100, "y": 900}
+    - Release mouse: {"action_type": "MOUSE_UP", "button": "left"}
+    - Return to Move tool: {"action_type": "PRESS", "key": "m"}
+13. Parameter field editing pattern:
+    - Select field: {"action_type": "TRIPLE_CLICK", "x": 710, "y": 303}
+    - Enter value: {"action_type": "TYPING", "text": "0.5"}
+    - Move to next: {"action_type": "PRESS", "key": "Tab"}
+14. Common troubleshooting:
+    - Fragmented nuclei: Increase sigma or use Optical density sum
+    - Missed cells: Decrease threshold or min area
+    - False positives: Increase threshold or min area
+    - Merged cells: Decrease sigma or cell expansion
+
+Default Parameters for H&E:
+- Detection image: Hematoxylin OD
+- Requested pixel size: 0.5 µm
+- Background radius: 8 µm
+- Sigma: 1.5 µm
+- Min area: 10 µm², Max area: 400 µm²
+- Threshold: 0.1
+- Cell expansion: 5 µm
+
+---
+
+## Workflow 8 - Positive Cell Detection for Immunohistochemistry
+[Thoughts]: Positive cell detection classifies cells as positive or negative based on staining intensity. Critical for Ki67 labeling index and other IHC markers. The score compartment and threshold determine classification accuracy. Histogram analysis guides optimal threshold selection.
+
+[Steps]:
+1. Open IHC image and set image type to Brightfield (H-DAB)
+2. Create annotation(s) around regions of interest (tumor areas, etc.)
+3. Select annotation in Hierarchy tab
+4. Go to Analyze → Cell detection → Positive cell detection
+5. Configure detection parameters (similar to basic cell detection):
+   - Detection image: Hematoxylin OD
+   - Requested pixel size: 0.5 µm
+   - Background radius: 8 µm
+   - Sigma: 1.5 µm
+   - Min/Max area: 10-400 µm²
+   - Threshold: 0.1
+   - Cell expansion: 5 µm
+6. Configure classification parameters:
+   - Score compartment: "Nucleus: DAB OD mean" (for nuclear markers like Ki67)
+   - Single threshold: Check for binary Positive/Negative classification
+   - Threshold: 0.2 (typical starting point, adjust based on histogram)
+7. Click Run and wait for detection
+8. View summary in Annotations tab: Num Positive, Num Negative, Positive %
+9. Open detection measurements table: Measure → Show detection measurements
+10. Sort by DAB OD mean (descending) to see positive cells first
+11. Generate histogram of DAB OD mean to optimize threshold
+12. If threshold needs adjustment, delete detections and re-run with new threshold
+13. Validate results by visual inspection at high magnification
+
+Key GUI Action Patterns:
+- Navigate to positive cell detection: Analyze → Cell detection → Positive cell detection
+- Score compartment selection: Choose appropriate measurement for classification
+- Histogram generation: View → Show plots for threshold optimization
+
+---
+
+## Workflow 9 - Advanced Cell Classification with Machine Learning
+[Thoughts]: Object classification uses machine learning to classify cells based on morphology and intensity. Smoothed features incorporate neighborhood information, dramatically improving accuracy. Random Trees classifier provides excellent balance of speed and accuracy. Quality training data is essential.
+
+[Steps]:
+1. Perform cell detection to create detection objects
+2. Calculate smoothed features for contextual information:
+   - Navigate to Analyze → Calculate features → Add smoothed features
+   - Set FWHM (Full Width Half Maximum): 25 µm typical for most tissues
+   - Higher FWHM = more smoothing, more homogeneous regions
+   - Wait for calculation to complete
+3. Create training annotations to teach classifier:
+   - Use Rectangle (R) or Polygon (P) tools
+   - Draw small annotations (50-200 cells) around representative examples
+   - Create multiple classes: "Stroma", "Tumor", "Other" etc.
+   - Ensure diversity - sample from different tissue regions
+   - Aim for 3-10 training annotations per class
+4. Train object classifier:
+   - Navigate to Classify → Object classification → Train object classifier
+   - Configure parameters:
+     - Classifier: Random trees (recommended)
+     - Max depth: 5-10
+     - Num trees: 100 (default)
+     - Training: Unlocked annotations
+   - Enable "Live update" for real-time feedback
+   - Add more training annotations if accuracy is poor
+5. Apply classifier to all cells:
+   - Click "Apply" in classifier dialog
+   - Or save classifier and use Classify → Object classification → Load object classifier
+6. For intensity-based classification (positive/negative cells):
+   - Use Classify → Object classification → Set cell intensity classifications
+   - Configure score compartment (e.g., "Nucleus: DAB OD mean")
+   - Set single threshold for binary classification
+   - Adjust threshold based on histogram distribution
+
+Key GUI Action Patterns:
+- Smoothed features: Analyze → Calculate features → Add smoothed features
+- Object classification: Classify → Object classification → Train object classifier
+- Live update enables real-time feedback during training
+
+Key Measurements for Classification:
+- Morphological: Area, Perimeter, Circularity, Solidity
+- Intensity: Mean/Max optical density for each stain
+- Smoothed features: Neighborhood-averaged measurements
+- Shape descriptors: Eccentricity, extent, compactness
+
+---
+
+## Workflow 10 - Parameter Optimization Using Live Feedback
+[Thoughts]: QuPath provides live measurements and previews while adjusting parameters. This enables iterative optimization without repeatedly running full analyses. Visual validation is as important as numerical measurements. Understanding common issues and their solutions speeds troubleshooting.
+
+[Steps]:
+1. Start with small test region (100-200 cells or small tissue area)
+2. Open thresholder or detection dialog with preview enabled
+3. Adjust one parameter at a time while observing:
+   - Live measurements in Annotations tab (for pixel classification)
+   - Preview overlay on image (press C to toggle)
+   - Measurement values updating in real-time
+4. For threshold optimization:
+   - Hover over image to see pixel values
+   - Adjust threshold to separate positive from negative
+   - Check that overlay matches visual assessment
+5. For cell detection optimization:
+   - Run detection with default parameters first
+   - Zoom in to inspect results (40x+)
+   - Common issues and fixes:
+     - Fragmented nuclei: Increase sigma or use Optical density sum
+     - Missed cells: Decrease threshold or min area
+     - False positives: Increase threshold or min area
+     - Merged cells: Decrease sigma or cell expansion
+6. Generate histogram of key measurement (e.g., DAB OD mean)
+7. Identify optimal threshold from histogram distribution
+8. Re-run with optimized parameters on larger region
+9. Validate by comparing automated counts to manual counts in sample area
+10. Document final parameters for reproducibility
+
+Common Troubleshooting:
+- No live measurements: Check BOTH positive and negative classifications set
+- NaN measurements: Zoom out, press 'C' to verify overlay
+- Overlay not visible: Press 'C', check opacity, adjust parameters
+- Wrong classification: Verify correct channel selection
+- Unresponsive interface: Decrease resolution, use smaller regions
+
+Key GUI Action Patterns:
+- Parameter adjustment: TRIPLE_CLICK → Type value → Tab to apply
+- Live preview toggle: Press 'C' key repeatedly
+- Hover for pixel values to guide threshold selection
+
+---
+
+## Workflow 11 - Measurement Analysis and Data Export
+[Thoughts]: Measurement tables are the primary way to access quantitative data. Different export methods suit different needs. Measurement tables are ideal for single images, while Measurement Exporter handles multiple images with consistent formatting. Proper column identification and filtering save analysis time.
+
+[Steps]:
+1. Single Image Export via Measurement Table:
+   - Navigate to Measure → Show detection measurements (or Show annotation measurements)
+   - Review measurements in spreadsheet format
+   - Scroll horizontally to find desired columns (often far right)
+   - Key columns: "Classifier: Positive %", "Nucleus: DAB OD mean"
+   - Sort by column: Click header once (ascending), twice (descending)
+   - Click "Save..." button for tab-delimited export
+   - Use Ctrl+A to select filename field before typing
+
+2. Multi-Image Export via Measurement Exporter:
+   - Ensure images are in QuPath project
+   - Save project: File → Save
+   - Navigate to Measure → Export measurements
+   - Configure export settings:
+     - Select images: Move from "Available" to "Selected" using >> button
+     - Choose output file location and name (.tsv extension)
+     - Select object types: "Detections", "Annotations", or "TMA cores"
+     - Choose specific measurements to include (optional)
+   - Click "Export" and wait for completion
+
+3. Data Analysis:
+   - Filter measurements: {"action_type": "CLICK", "x": 260, "y": 756}, then {"action_type": "TYPING", "text": "Positive"}
+   - Generate histograms: View → Show plots (Ctrl+P)
+   - Select table rows to highlight corresponding objects in image
+   - Resize panels if values are truncated: Drag panel borders
+4. Critical table navigation patterns:
+   - Horizontal scroll to find key columns: {"action_type": "DRAG_TO", "x": 400, "y": 400, "start_x": 700, "start_y": 400}
+   - Multiple scroll attempts: {"action_type": "SCROLL", "x": 650, "y": 400, "dx": 15, "dy": 0}
+   - Vertical scroll for more rows: {"action_type": "SCROLL", "x": 650, "y": 400, "dx": 0, "dy": 20}
+5. Reliable filename selection in save dialogs:
+   - Select all text: {"action_type": "HOTKEY", "keys": ["ctrl", "a"]}
+   - Enter new filename: {"action_type": "TYPING", "text": "detection_measurements.txt"}
+6. Multi-image export button sequence:
+   - Move images to selected list: {"action_type": "CLICK", "x": 675, "y": 340}
+   - Choose output location: {"action_type": "CLICK", "x": 923, "y": 490}
+   - Configure export settings and click Export
+
+Export Method Details:
+- Single image table: Tab-delimited .txt file, visual measurement review
+- Multi-image exporter: .tsv file, consistent columns across images
+- File verification: Check size and timestamp for successful export
+
+---
+
+## Workflow 12 - Batch Processing and Project Management
+[Thoughts]: Batch processing enables automated analysis of entire datasets. Projects are essential for multi-image studies and batch processing. Scripts provide reproducible workflows across multiple images. Proper object deselection is critical for batch operations.
+
+[Steps]:
+1. Project Setup:
+   - Create project: File → Project → Create project
+   - Choose empty directory for project
+   - Add images: Project → Add images
+   - Each image gets separate .qpdata file in project
+
+2. Script-Based Batch Processing:
+   - Write script for current image analysis
+   - Test script on single image first
+   - Use Run → Run for project for batch processing
+   - Select images to process or use >> to select all
+   - Monitor console output for progress and errors
+
+3. Batch Annotation Processing:
+   - Create multiple annotations in different tissue regions
+   - CRITICAL: Deselect all objects by double-clicking on background
+   - Verify deselection: Measurements panel should show "Root object (Image)"
+   - Run analysis - will process all annotations in parallel
+
+4. Data Management:
+   - Projects store: classifiers, scripts, analysis results
+   - Classifiers can only be saved within projects
+   - Scripts: Organize in project/scripts folder with .groovy extension
+   - Export measurements across all images using Measurement Exporter
+
+Key GUI Action Patterns:
+- Critical deselection: Double-click background before batch processing
+- Batch dialog: >> button to select all images
+- Progress monitoring: Check console output for errors
+
+Batch Processing Benefits:
+- Consistent parameters across images
+- Parallel processing where possible
+- Automatic progress tracking
+- Consolidated results export
+- Reproducible workflows
+
+Critical Notes:
+- Deselection verification prevents single-annotation processing
+- Memory management may require QuPath restarts for large batches
+- Error handling: Failed images don't stop batch processing
+- Script requirements: Use getCurrentImageData(), not project loops
+
+---
+
+## Workflow 13 - Dialog Navigation and UI Interaction Patterns
+[Thoughts]: QuPath dialogs have specific interaction patterns that differ from standard applications. Understanding these patterns prevents errors and saves time. Consistent interaction patterns improve workflow efficiency and prevent common automation failures.
+
+[Steps]:
+1. Menu Navigation:
+   - Click on menu (e.g., Classify)
+   - Hover over submenu item (e.g., Pixel classification)
+   - Click on final option (e.g., Create thresholder)
+
+2. Text Field Interactions:
+   - Use TRIPLE_CLICK to select all text in field
+   - Type new value directly (no need to delete first)
+   - Press Tab or click elsewhere to confirm
+   - Use Ctrl+A in save dialogs to avoid filename concatenation
+
+3. Dropdown Menus:
+   - Click on dropdown arrow (right side of field), not field itself
+   - Scroll within dropdown if needed (dy: 3-5)
+   - Click on desired option
+   - ESC key closes entire dialog, not just dropdown!
+
+4. Dialog Scrolling:
+   - Click inside dialog first to ensure focus
+   - Then use scroll action (dx or dy)
+   - Move mouse to neutral area to clear tooltips
+   - Multiple scroll actions often needed (repeat 5-10 times)
+
+5. Processing Operations:
+   - Click Run button and wait: {"action_type": "WAIT"}
+   - Multiple waits for large operations: {"action_type": "WAIT"}
+   - Handle multiple confirmation dialogs in sequence
+
+6. Advanced Dialog Techniques:
+   - Dialog scrolling pattern:
+     * Click inside dialog: {"action_type": "CLICK", "x": 600, "y": 400}
+     * Scroll repeatedly: {"action_type": "SCROLL", "x": 600, "y": 400, "dx": 0, "dy": 5}
+     * Clear tooltips: {"action_type": "MOVE_TO", "x": 800, "y": 200}
+   - Scrollbar dragging for long dialogs:
+     * {"action_type": "MOUSE_DOWN", "button": "left"}
+     * {"action_type": "DRAG_TO", "x": 888, "y": 580}
+     * {"action_type": "MOUSE_UP", "button": "left"}
+
+7. Reliable text editing patterns:
+   - Select all text: {"action_type": "TRIPLE_CLICK", "x": 710, "y": 303}
+   - Type new value: {"action_type": "TYPING", "text": "new_value"}
+   - Confirm with Tab: {"action_type": "PRESS", "key": "Tab"}
+
+8. Dropdown selection patterns:
+   - Click dropdown arrow: {"action_type": "CLICK", "x": 740, "y": 213}
+   - Scroll if needed: {"action_type": "SCROLL", "x": 740, "y": 360, "dx": 0, "dy": 3}
+   - Select option: {"action_type": "CLICK", "x": 673, "y": 334}
+
+9. Tab navigation for unresponsive buttons:
+   - Navigate with Tab: {"action_type": "PRESS", "key": "Tab"}
+   - Activate with Return: {"action_type": "PRESS", "key": "Return"}
+
+---
+
+## Workflow 14 - Saving and Managing QuPath Data
+[Thoughts]: QuPath separates image files from analysis data. Understanding the data model prevents loss of work. Projects enable advanced features like classifier saving and batch processing. Proper data management ensures reproducibility and collaboration.
+
+[Steps]:
+1. Single Image Data:
+   - File → Save As
+   - Enter filename with .qpdata extension
+   - Saves: annotations, detections, measurements, image metadata
+   - Does NOT save: original image (only link to it)
+
+2. Project-Based Data (Recommended):
+   - File → Project → Create project
+   - Choose empty directory for project
+   - Add images: Project → Add images
+   - Benefits: Batch processing, classifier storage, consolidated management
+
+3. Classifier Management:
+   - Save classifiers: In thresholder dialog, click "Save" with descriptive name
+   - Load classifiers: Classify → Pixel classification → Load pixel classifier
+   - Transfer between projects: Copy classifier files from project/classifiers folder
+
+4. Data Export Options:
+   - Measurements: Measure → Export measurements → CSV/TSV format
+   - Images: File → Export images → Various formats
+   - Annotations: Objects → Export as GeoJSON
+   - Scripts: Save as .groovy files for version control
+
+5. Best Practices:
+   - Save frequently during analysis
+   - Use projects for studies with multiple slides
+   - Export measurements to CSV for backup
+   - Document parameters in project notes
+   - Use version control (Git) for scripts and annotations
+
+Key GUI Action Patterns:
+- Quick save: Ctrl+S
+- Project creation: File → Project → Create project
+- Classifier saving: Click "Save" in dialog with descriptive name
+
+---
+
+## Workflow 15 - QuPath Scripting and Automation
+[Thoughts]: Scripting enables consistent, automated analysis of large datasets. The key is to write scripts that work on the "current image" and then use "Run for project" to apply them to all images. Understanding basic script patterns and object model accelerates automation development.
+
+[Steps]:
+1. Open Script Editor: Tools → Show script editor
+2. Ensure "Include default imports" is checked for QPEx convenience methods
+3. Basic script concepts:
+   - Use getCurrentImageData(), getCurrentServer(), getCurrentHierarchy()
+   - Use ROIs.createXXXROI() factory methods for creating ROIs
+   - Use PathObjects.createAnnotationObject() for annotations
+   - Use addObject() to add objects to hierarchy
+4. Common script operations:
+   - Clear annotations: hierarchy.removeObjects(hierarchy.getAnnotationObjects(), true)
+   - Create ROI: ROIs.createRectangleROI(x, y, width, height, ImagePlane.getDefaultPlane())
+   - Read image pixels: server.readRegion(RegionRequest)
+   - Export measurements, apply classifiers, batch processing
+5. Save scripts: File → Save As → Choose project/scripts folder → .groovy extension
+6. Script organization:
+   - Use descriptive names: detect_cells_he.groovy
+   - Group related scripts: 01_tissue_detection.groovy, 02_cell_detection.groovy
+   - Create utility scripts: clear_annotations.groovy
+7. Basic script patterns:
+   - runPlugin() for calling built-in analysis functions
+   - setImageType() for setting image type programmatically
+   - JSON serialization using GsonTools for data export
+   - RegionRequest for reading specific image regions
+
+Key GUI Action Patterns:
+- Script Editor shortcuts: Ctrl+R (run), Ctrl+S (save)
+- Filename selection: Ctrl+A → Type filename.groovy
+- Include default imports: Essential for QPEx convenience methods
+
+Common Script Operations:
+- Image analysis: runPlugin() with appropriate parameters
+- Object management: addObject(), removeObjects()
+- Data access: getCurrentImageData() and related methods
+- Measurement export: Built-in export functions or custom CSV writing
+
+---
+
+## Workflow 16 - Comprehensive Workflow Integration
+[Thoughts]: Real-world analysis combines multiple workflows in sequence. Understanding dependencies between workflows and maintaining data consistency across steps ensures reliable results. Integration of GUI operations with scripting provides flexibility for complex analyses.
+
+[Steps]:
+1. Project Planning:
+   - Define analysis goals and required measurements
+   - Identify image types and staining methods
+   - Plan workflow sequence: Setup → ROI → Detection → Classification → Export
+   - Consider batch processing requirements early
+
+2. Sequential Workflow Execution:
+   - Image setup and type selection (Workflow 1)
+   - Navigation and channel understanding (Workflow 2)
+   - ROI creation or tissue detection (Workflows 3-4)
+   - Stain quantification or cell detection (Workflows 5-8)
+   - Classification and measurement (Workflows 9-10)
+   - Parameter optimization (Workflow 10)
+   - Data export and analysis (Workflow 11)
+
+3. Quality Control Integration:
+   - Visual validation at each step
+   - Parameter optimization using live feedback
+   - Measurement table review before export
+   - Cross-validation with manual counts where possible
+
+4. Automation Strategy:
+   - Start with GUI-based analysis for parameter optimization
+   - Convert optimized parameters to scripts for batch processing
+   - Combine manual ROI creation with automated analysis
+   - Use projects for multi-image studies
+
+5. Data Management:
+   - Consistent naming conventions across projects
+   - Regular backup of .qpdata files and measurements
+   - Documentation of parameters and analysis decisions
+   - Version control for scripts and analysis protocols
+
+Key Success Factors:
+- Understanding channel purposes for each image type
+- Proper object deselection for batch processing
+- Parameter optimization using visual and numerical feedback
+- Integration of GUI operations with scripting for efficiency
+- Consistent quality control throughout workflow
+
+Integration Benefits:
+- Reproducible analysis across multiple images
+- Efficient parameter optimization and validation
+- Flexible combination of manual and automated steps
+- Comprehensive measurement collection and export
+
+
+## Workflow 17 – Tissue Microarray Analysis
+
+[Thoughts]:
+TMA analysis requires robust core detection, accurate tissue segmentation, and consistent cell detection across many small regions. Using QuPath’s TMA tools ensures standardized, per-core measurements. Simple tissue detection isolates analyzable tissue, while fast cell counts provide efficient and reliable CD3-positive cell density estimates suitable for downstream survival analysis.
+
+[Steps]:
+
+1. Set up image type and stains
+   - Set image type: Image → Type → Brightfield (H-DAB)
+   - (Recommended) Refine stain separation:
+     - Draw an annotation including hematoxylin, DAB, and background
+     - Navigate to Analyze → Estimate stain vectors
+     - Click Auto, then OK
+
+2. Detect and label TMA cores
+   - Navigate to TMA → TMA dearrayer
+   - Configure core diameter and row/column labels, must set exactly the row and column numbers
+   - Run dearrayer
+   - Verify results:
+     - Use Move tool (M) to reposition or resize cores
+     - Mark unusable cores via right-click → TMA → Mark as missing
+
+3. Detect tissue within each TMA core
+   - Select a representative TMA core
+   - Navigate to Analyze → Preprocessing → Simple tissue detection
+   - Adjust parameters:
+     - Threshold: 220–240 (brightfield background)
+     - Requested pixel size: 2–5 µm
+     - Minimum tissue area: remove debris
+     - Max fill area: fill small holes
+     - Single annotation (required for density measurements)
+   - Test on several cores, then:
+     - Objects → Select → Select TMA cores
+     - Run with Process all TMA cores
+
+4. Detect cells using cell detection and classification
+   - Select a tissue annotation (not the TMA core)
+   - Navigate to Analyze → Cell analysis → cell detection / positive cell detection
+   - Tune parameters:
+     - Detection channel: Hematoxylin / DAB / Both
+     - Gaussian sigma: balance sensitivity vs. over-detection
+     - Cell detection threshold
+     - DAB threshold for staining positivity
+     - Detection object diameter (visual only)
+   - Validate visually (press F)
+   - Apply to all tissue annotations using Process all annotations
+
+5. Generate per-core measurements
+   - QuPath automatically calculates:
+     - Total cell count
+     - Percentage of positive cells
+     - positive cells per mm² tissue
+   - Review results via:
+     - TMA → TMA grid summary view
+     - Measure → Show TMA measurements
+
+6. Export data: File → TMA data → Export TMA data

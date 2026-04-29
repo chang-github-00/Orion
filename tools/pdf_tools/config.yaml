@@ -1,0 +1,39 @@
+tools:
+  # view_pdf:
+  #   signature: "view_pdf <pdf_file>"
+  #   docstring: "view a PDF file as a base64-encoded document. After viewing, you need to write a structured summary listing out the key points in the next step. If the PDF is too large, the loading prones to timeout and you can use the `view_page` tool to view it page by page instead."
+  #   arguments:
+  #     - name: pdf_file
+  #       type: string
+  #       description: "the path to the PDF file to view"
+  #       required: true
+  
+  # view_page:
+  #   signature: "view_page <pdf_file> [<page_number>]"
+  #   docstring: "view a single page from a PDF file as a base64-encoded PDF. Page numbers are 0-indexed. If no page number is provided, defaults to page 0. After viewing, you need to write a structured summary listing out the key points in the next step. Only this tool could capture visual information in the PDF."
+  #   arguments:
+  #     - name: pdf_file
+  #       type: string
+  #       description: "the path to the PDF file to extract a page from"
+  #       required: true
+  #     - name: page_number
+  #       type: integer
+  #       description: "the page number to extract (0-indexed). Defaults to 0 if not provided"
+  #       required: false
+
+  ocr:
+    signature: "ocr <pdf_file> [<start_page>] [<end_page>]"
+    docstring: "extract text from PDF pages using OCR. Only use this if you want to take quick check. Important multimodal information will be missed and view_page is recommended. Page numbers are 0-indexed. If no pages specified, extracts from all pages. Use -1 for end_page to extract to last page."
+    arguments:
+      - name: pdf_file
+        type: string
+        description: "the path to the PDF file to extract text from"
+        required: true
+      - name: start_page
+        type: integer
+        description: "the starting page number (0-indexed). Defaults to 0 if not provided"
+        required: false
+      - name: end_page
+        type: integer
+        description: "the ending page number (0-indexed). Use -1 for last page. Defaults to last page if not provided"
+        required: false

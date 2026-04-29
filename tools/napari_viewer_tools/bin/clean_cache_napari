@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+import sys
+import json
+import socket
+import struct
+import os
+import shutil
+import tempfile
+import glob
+
+def send_napari_command(code, host='localhost', port=12345):
+    """Send Python code to napari service for execution"""
+    try:
+        client_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        client_socket.connect((host, port))
+        
+        command = {
+            "type": "execute_python",
+            "code": code
+        }
+        
+        message = json.dumps(command).encode('utf-8')
+        message_length = len(message)
+        
+        client_socket.send(struct.pack('!I', message_length))
+        client_socket.send(message)
+        client_socket.close()
+        
+        return True
+    except Exception as e:
+        print(f"✗ Error connecting to napari service: {e}")
+        return False
+
+def clear_cache(cache_path):
+    """Clear the napari cache directory"""
+    if os.path.exists(cache_path):
+        shutil.rmtree(cache_path)
+        print(f"✓ Cleared napari cache at {cache_path}")
+
+
+def clean_napari_viewer():
+    """Clear all layers and data from napari viewer"""
+    clear_code = """
+# Clear all layers
+viewer.layers.clear()
+
+# Reset viewer state
+viewer.reset_view()
+
+# Clear any cached data
+if hasattr(viewer, '_cached_data'):
+    viewer._cached_data.clear()
+
+print("✓ Cleared all napari viewer layers and data")
+"""
+    
+    if send_napari_command(clear_code):
+        print("✓ Napari viewer cleared successfully")
+    else:
+        print("⚠️  Could not connect to napari service to clear viewer")
+
+if __name__ == "__main__":
+    print("🧹 Starting napari cleanup...")
+    
+    # First try to clear the napari viewer
+    clean_napari_viewer()
+    
+    dev_path = os.environ.get("LOCAL_DEV_PATH", "/home/user/Documents/WorkingDir/")
+
+    cache_path = os.path.join(dev_path, ".napari_cache")
+
+    if os.path.exists(cache_path):
+        clear_cache(cache_path)
+
+    print("🎉 Napari cleanup completed!")

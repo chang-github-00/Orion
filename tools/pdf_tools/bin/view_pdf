@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+# view_pdf – view a PDF file as a base64-encoded markdown document
+import base64
+import mimetypes
+import pathlib
+import sys
+
+def encode_pdf_to_base64(pdf_path):
+    with open(pdf_path, 'rb') as pdf_file:
+        pdf_data = pdf_file.read()
+        base64_encoded = base64.b64encode(pdf_data)
+        return base64_encoded.decode('utf-8')
+
+VALID_MIME_TYPES = {
+    "application/pdf",
+}
+
+if len(sys.argv) != 2:
+    sys.exit(f"usage: {pathlib.Path(sys.argv[0]).name} <pdf-file>")
+
+pdf_path = pathlib.Path(sys.argv[1])
+
+if not pdf_path.exists():
+    sys.exit(f"Error: File '{pdf_path}' does not exist")
+
+if not pdf_path.is_file():
+    sys.exit(f"Error: '{pdf_path}' is not a file")
+
+try:
+    mime = mimetypes.guess_type(pdf_path.name)[0]
+    if mime not in VALID_MIME_TYPES:
+        sys.exit(f"Error: Unsupported file type: {mime}. Valid types are: {', '.join(VALID_MIME_TYPES)}")
+
+    # read the PDF file and base64-encode it
+    b64 = encode_pdf_to_base64(pdf_path)
+
+    # write the exact markdown snippet to stdout
+    print(f"![{pdf_path.as_posix()}](data:{mime};base64,{b64})\n\n---\n\n*I must analyze this PDF document and write a summary in the next step.*")
+except Exception as e:
+    sys.exit(f"Error processing PDF: {e}")

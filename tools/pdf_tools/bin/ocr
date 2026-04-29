@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+# ocr – extract text from PDF pages using OCR
+import pathlib
+import sys
+import fitz  # PyMuPDF
+
+def extract_text_from_pages(pdf_path, start_page=0, end_page=None):
+    """
+    Extract text from a range of PDF pages using PyMuPDF's text extraction
+    """
+    doc = fitz.open(pdf_path)
+    
+    if end_page is None or end_page == -1:
+        end_page = doc.page_count - 1
+    
+    # Validate page range
+    if start_page < 0 or start_page >= doc.page_count:
+        doc.close()
+        raise ValueError(f"Start page {start_page} is out of range. PDF has {doc.page_count} pages (0-indexed).")
+    
+    if end_page < -1 or end_page >= doc.page_count:
+        doc.close()
+        raise ValueError(f"End page {end_page} is out of range. PDF has {doc.page_count} pages (0-indexed). Use -1 for last page.")
+    
+    if start_page > end_page:
+        doc.close()
+        raise ValueError(f"Start page {start_page} cannot be greater than end page {end_page}.")
+    
+    extracted_text = []
+    
+    for page_num in range(start_page, end_page + 1):
+        page = doc.load_page(page_num)
+        text = page.get_text()
+        
+        if text.strip():  # Only add non-empty pages
+            extracted_text.append(f"=== Page {page_num} ===\n{text}\n")
+        else:
+            extracted_text.append(f"=== Page {page_num} ===\n[No text content found]\n")
+    
+    doc.close()
+    return "\n".join(extracted_text)
+
+def get_pdf_info(pdf_path):
+    """Get basic PDF information for debugging."""
+    try:
+        doc = fitz.open(pdf_path)
+        info = {
+            'pages': doc.page_count,
+            'size_mb': pdf_path.stat().st_size / (1024 * 1024),
+            'title': doc.metadata.get('title', 'Unknown'),
+            'encrypted': doc.is_encrypted
+        }
+        doc.close()
+        return info
+    except:
+        return None
+
+VALID_EXTENSIONS = {".pdf"}
+
+if len(sys.argv) < 2 or len(sys.argv) > 4:
+    sys.exit(f"usage: {pathlib.Path(sys.argv[0]).name} <pdf-file> [start-page] [end-page] (use -1 for last page)")
+
+pdf_path = pathlib.Path(sys.argv[1])
+start_page = int(sys.argv[2]) if len(sys.argv) >= 3 else 0
+end_page = int(sys.argv[3]) if len(sys.argv) == 4 else None
+
+if not pdf_path.exists():
+    sys.exit(f"Error: File '{pdf_path}' does not exist")
+
+if not pdf_path.is_file():
+    sys.exit(f"Error: '{pdf_path}' is not a file")
+
+if pdf_path.suffix.lower() not in VALID_EXTENSIONS:
+    sys.exit(f"Error: Unsupported file extension: {pdf_path.suffix}")
+
+try:
+    # Get PDF info for debugging
+    pdf_info = get_pdf_info(pdf_path)
+    if pdf_info and pdf_info['encrypted']:
+        sys.exit(f"Error: PDF is encrypted and cannot be processed")
+    
+    if pdf_info:
+        total_pages = pdf_info['pages']
+        if end_page is None or end_page == -1:
+            end_page = total_pages - 1
+        
+        print(f"Extracting text from pages {start_page} to {end_page} (Total pages: {total_pages})")
+    
+    # Extract text from specified page range
+    extracted_text = extract_text_from_pages(pdf_path, start_page, end_page)
+    
+    # Output the extracted text
+    print(f"\n{'='*50}")
+    print(f"TEXT EXTRACTION FROM: {pdf_path.as_posix()}")
+    print(f"{'='*50}\n")
+    print(extracted_text)
+    
+except Exception as e:
+    sys.exit(f"Error processing PDF: {e}")

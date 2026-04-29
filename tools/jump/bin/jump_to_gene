@@ -1,0 +1,342 @@
+#!/home/user/miniforge3/envs/samapi/bin/python
+
+"""
+JUMP to Gene Mapping Tool
+Maps JUMP IDs, JCP IDs, or plate/well coordinates back to gene names using broad_babel
+"""
+
+import argparse
+import sys
+import json
+import os
+import polars as pl
+
+def get_script_dir():
+    """Get the directory containing this script"""
+    return os.path.dirname(os.path.abspath(__file__))
+
+def get_jcp_to_gene_mapping(jcp_ids):
+    """Get gene mapping from JCP IDs using broad_babel"""
+    try:
+        from broad_babel.query import run_query
+        
+        results = []
+        for jcp_id in jcp_ids:
+            try:
+                result = run_query(
+                    query=jcp_id, 
+                    input_column="JCP2022", 
+                    output_columns="standard_key,JCP2022,plate_type,NCBI_Gene_ID,pert_type"
+                )
+                if result:
+                    results.extend(result)
+            except Exception as e:
+                print(f"Warning: Could not find gene info for JCP ID {jcp_id}: {e}")
+                continue
+        
+        return results
+    except ImportError:
+        print("❌ Error: broad_babel not installed. Install with: pip install broad_babel")
+        sys.exit(1)
+    except Exception as e:
+        print(f"❌ Error getting gene mapping: {e}")
+        return []
+
+def load_profile_data(plate_type=None):
+    """Load JUMP profile data from appropriate parquet file based on plate_type"""
+    script_dir = get_script_dir()
+    data_dir = os.path.join(script_dir, "..", "data")
+    
+    data_dir = "/home/user/Documents/JUMPDiscovery/Batch_Corrected_JUMP_Features"
+    
+    if plate_type == "crispr":  # CRISPR data
+        profile_path = os.path.join(data_dir, "profiles_wellpos_cc_var_mad_outlier_featselect_sphering_harmony_PCA_corrected_crispr.parquet")
+    else:  # ORF data or default
+        profile_path = os.path.join(data_dir, "profiles_wellpos_cc_var_mad_outlier_featselect_sphering_harmony_orf.parquet")
+    
+    try:
+        if not os.path.exists(profile_path):
+            print(f"❌ Error: Profile file not found at {profile_path}")
+            sys.exit(1)
+        
+        profile = pl.scan_parquet(profile_path)
+        profile_df = profile.collect()
+        return profile_df
+    except Exception as e:
+        print(f"❌ Error loading profile data: {e}")
+        sys.exit(1)
+
+def find_genes_by_coordinates(plates, wells, sources, profile_df):
+    """Find genes by plate/well coordinates"""
+    results = []
+    
+    for i, (plate, well) in enumerate(zip(plates, wells)):
+        source = sources[i] if i < len(sources) else None
+        
+        # Build filter conditions
+        conditions = [
+            pl.col("Metadata_Plate") == plate,
+            pl.col("Metadata_Well") == well
+        ]
+        
+        if source and source != "N/A":
+            conditions.append(pl.col("Metadata_Source") == source)
+        
+        # Apply filters
+        filtered_df = profile_df.filter(pl.all_horizontal(conditions))
+        
+        if filtered_df.height > 0:
+            # Get unique JCP IDs for this location
+            jcp_data = filtered_df.select([
+                pl.col("Metadata_JCP2022"),
+                pl.col("Metadata_Source") if "Metadata_Source" in filtered_df.columns else pl.lit("N/A").alias("Metadata_Source")
+            ]).unique()
+            
+            for row in jcp_data.iter_rows():
+                jcp_id, src = row
+                results.append({
+                    'jcp_id': jcp_id,
+                    'plate': plate,
+                    'well': well,
+                    'source': src,
+                    'coordinates': f"{src}/{plate}/{well}" if src != "N/A" else f"{plate}/{well}"
+                })
+        else:
+            results.append({
+                'jcp_id': None,
+                'plate': plate,
+                'well': well,
+                'source': source or "N/A",
+                'coordinates': f"{source}/{plate}/{well}" if source and source != "N/A" else f"{plate}/{well}",
+                'error': 'No matching data found'
+            })
+    
+    return results
+
+def find_genes_by_jcp_ids(jcp_ids):
+    """Find genes by JCP IDs using broad_babel"""
+    gene_mappings = get_jcp_to_gene_mapping(jcp_ids)
+    
+    results = []
+    for jcp_id in jcp_ids:
+        # Find matching gene mapping
+        matching_mapping = None
+        for mapping in gene_mappings:
+            if len(mapping) >= 2 and mapping[1] == jcp_id:
+                matching_mapping = mapping
+                break
+        
+        if matching_mapping:
+            results.append({
+                'jcp_id': jcp_id,
+                'gene': matching_mapping[0] if len(matching_mapping) > 0 else "N/A",
+                'plate_type': matching_mapping[2] if len(matching_mapping) > 2 else "N/A",
+                'ncbi_id': matching_mapping[3] if len(matching_mapping) > 3 else "N/A",
+                'pert_type': matching_mapping[4] if len(matching_mapping) > 4 else "N/A"
+            })
+        else:
+            results.append({
+                'jcp_id': jcp_id,
+                'gene': "N/A",
+                'plate_type': "N/A",
+                'ncbi_id': "N/A",
+                'pert_type': "N/A",
+                'error': 'No gene mapping found'
+            })
+    
+    return results
+
+def format_table_output(results, lookup_type):
+    """Format results as a simple table"""
+    if not results:
+        return "No results found"
+    
+    lines = []
+    
+    if lookup_type == "coordinates":
+        # Headers for coordinate lookup
+        lines.append("Coordinates\t\tJCP_ID\t\tGene\t\tPlate_Type\tNCBI_ID\t\tPert_Type")
+        lines.append("-" * 80)
+        
+        for result in results:
+            if 'error' in result:
+                jcp_id_str = str(result.get('jcp_id', 'N/A')) if result.get('jcp_id') is not None else 'N/A'
+                lines.append(f"{result['coordinates']:<20}\t{jcp_id_str:<15}\tERROR: {result['error']}")
+            else:
+                # Get gene info from JCP ID
+                jcp_results = find_genes_by_jcp_ids([result['jcp_id']])
+                if jcp_results and 'gene' in jcp_results[0]:
+                    gene_info = jcp_results[0]
+                    lines.append(f"{result['coordinates']:<20}\t{result['jcp_id']:<15}\t{gene_info['gene']:<15}\t{gene_info['plate_type']:<10}\t{gene_info['ncbi_id']:<15}\t{gene_info['pert_type']}")
+                else:
+                    jcp_id_str = str(result['jcp_id']) if result['jcp_id'] is not None else 'N/A'
+                    lines.append(f"{result['coordinates']:<20}\t{jcp_id_str:<15}\tN/A\t\tN/A\t\tN/A\t\tN/A")
+    
+    elif lookup_type == "jcp":
+        # Headers for JCP lookup
+        lines.append("JCP_ID\t\t\tGene\t\tPlate_Type\tNCBI_ID\t\tPert_Type")
+        lines.append("-" * 75)
+        
+        for result in results:
+            if 'error' in result:
+                lines.append(f"{result['jcp_id']:<20}\tERROR: {result['error']}")
+            else:
+                lines.append(f"{result['jcp_id']:<20}\t{result['gene']:<15}\t{result['plate_type']:<10}\t{result['ncbi_id']:<15}\t{result['pert_type']}")
+    
+    return "\n".join(lines)
+
+def format_json_output(results, lookup_type):
+    """Format results as JSON Lines"""
+    json_lines = []
+    
+    for result in results:
+        if lookup_type == "coordinates" and 'jcp_id' in result and result['jcp_id']:
+            # Get gene info for coordinates
+            jcp_results = find_genes_by_jcp_ids([result['jcp_id']])
+            if jcp_results and 'gene' in jcp_results[0]:
+                gene_info = jcp_results[0]
+                json_obj = {
+                    'coordinates': result['coordinates'],
+                    'plate': result['plate'],
+                    'well': result['well'],
+                    'source': result['source'],
+                    'jcp_id': result['jcp_id'],
+                    'gene': gene_info['gene'],
+                    'plate_type': gene_info['plate_type'],
+                    'ncbi_id': gene_info['ncbi_id'],
+                    'pert_type': gene_info['pert_type']
+                }
+            else:
+                json_obj = dict(result)
+        else:
+            json_obj = dict(result)
+        
+        json_lines.append(json.dumps(json_obj))
+    
+    return "\n".join(json_lines)
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Map JUMP IDs, JCP IDs, or plate/well coordinates back to gene names",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  # Map JCP IDs to gene names
+  jump_to_gene --jcp-ids JCP2022_012345,JCP2022_067890
+  jump_to_gene --jcp-ids JCP2022_012345 --output results.jsonl
+  
+  # Map plate/well coordinates to genes
+  jump_to_gene --coordinates BR00123615,K22 --plate-type crispr
+  jump_to_gene --coordinates BR00123615,K22,source_4 --output genes.jsonl
+  
+  # Batch processing from file
+  jump_to_gene --file coordinates.txt --plate-type orf --output genes.jsonl
+        """
+    )
+    
+    # Input options
+    parser.add_argument("--jcp-ids", "-j", type=str,
+                       help="JCP IDs as comma-separated list (e.g., 'JCP2022_012345,JCP2022_067890')")
+    parser.add_argument("--coordinates", "-c", type=str,
+                       help="Plate/well coordinates as comma-separated: 'plate,well' or 'plate,well,source'")
+    parser.add_argument("--file", "-f", type=str,
+                       help="File with JCP IDs or coordinates (one per line)")
+    
+    # Options
+    parser.add_argument("--plate-type", "-t", choices=["crispr", "orf"],
+                       help="Plate type for coordinate lookup (auto-detect if not specified)")
+    parser.add_argument("--output", "-o", type=str,
+                       help="Output file for JSON Lines format (if not specified, prints table to console)")
+    
+    args = parser.parse_args()
+    
+    # Validate input
+    has_jcp = args.jcp_ids is not None
+    has_coordinates = args.coordinates is not None
+    has_file = args.file is not None
+    
+    input_count = sum([has_jcp, has_coordinates, has_file])
+    
+    if input_count == 0:
+        print("Error: Must specify one of: --jcp-ids, --coordinates, or --file")
+        parser.print_help()
+        sys.exit(1)
+    
+    if input_count > 1:
+        print("Error: Can only specify one input method at a time")
+        sys.exit(1)
+    
+    # Process input
+    results = []
+    lookup_type = None
+    
+    if args.jcp_ids:
+        # Process JCP IDs
+        jcp_list = [jcp.strip() for jcp in args.jcp_ids.split(',') if jcp.strip()]
+        results = find_genes_by_jcp_ids(jcp_list)
+        lookup_type = "jcp"
+        
+    elif args.coordinates:
+        # Process coordinates
+        coord_parts = [part.strip() for part in args.coordinates.split(',')]
+        if len(coord_parts) < 2 or len(coord_parts) > 3:
+            print("Error: Coordinates must be 2 or 3 comma-separated values: plate,well or plate,well,source")
+            sys.exit(1)
+        
+        plates = [coord_parts[0]]
+        wells = [coord_parts[1]]
+        sources = [coord_parts[2]] if len(coord_parts) > 2 else ["N/A"]
+        
+        # Load appropriate profile data
+        profile_df = load_profile_data(args.plate_type)
+        results = find_genes_by_coordinates(plates, wells, sources, profile_df)
+        lookup_type = "coordinates"
+        
+    elif args.file:
+        # Process file input
+        if not os.path.exists(args.file):
+            print(f"Error: File {args.file} not found")
+            sys.exit(1)
+        
+        with open(args.file, 'r') as f:
+            lines = [line.strip() for line in f.readlines() if line.strip()]
+        
+        if not lines:
+            print("Error: File is empty")
+            sys.exit(1)
+        
+        # Determine if lines are JCP IDs or coordinates
+        first_line = lines[0]
+        if first_line.startswith('JCP'):
+            # Assume JCP IDs
+            results = find_genes_by_jcp_ids(lines)
+            lookup_type = "jcp"
+        else:
+            # Assume coordinates
+            plates, wells, sources = [], [], []
+            for line in lines:
+                parts = [part.strip() for part in line.split(',')]
+                if len(parts) >= 2:
+                    plates.append(parts[0])
+                    wells.append(parts[1])
+                    sources.append(parts[2] if len(parts) > 2 else "N/A")
+            
+            if plates:
+                profile_df = load_profile_data(args.plate_type)
+                results = find_genes_by_coordinates(plates, wells, sources, profile_df)
+                lookup_type = "coordinates"
+    
+    # Output results
+    if args.output:
+        # JSON Lines output
+        json_output = format_json_output(results, lookup_type)
+        with open(args.output, 'w') as f:
+            f.write(json_output)
+        print(f"Results saved to {args.output}")
+    else:
+        # Table output
+        table_output = format_table_output(results, lookup_type)
+        print(table_output)
+
+if __name__ == "__main__":
+    main()
