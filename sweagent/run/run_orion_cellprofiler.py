@@ -39,7 +39,7 @@ from sweagent.run.run_orion import (
 )
 
 
-CELLPROFILER_DEFAULT_MODEL = "claude-sonnet-4-5-20250929"
+CELLPROFILER_DEFAULT_MODEL = "claude-sonnet-4-6"
 CELLPROFILER_SCREEN_SIZE = (1200, 800)
 
 

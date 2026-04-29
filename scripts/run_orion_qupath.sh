@@ -10,6 +10,9 @@
 
 set -e
 
+# Run from Orion root regardless of where the script is invoked from
+cd "$(dirname "$0")/.."
+
 # Load defaults from .env (HOST_VM_FILE, VM_USER, VM_PASSWORD, GITHUB_API_KEY, ...)
 if [ -f .env ]; then
     set -a
@@ -53,7 +56,7 @@ export QUPATH_PATH="QuPath/bin/"
 # ---------------------------------------------------------------------------
 # VM / host paths (typically inherited from .env; shown here for reference)
 # ---------------------------------------------------------------------------
-export HOST_VM_FILE="/Users/machang/Documents/research-work/CellMMAgent/Clean_VM_Setup/Ubuntu-arm/Ubuntu.vmx"
+export HOST_VM_FILE="/Users/machang/Documents/research-work/os-agent/OSWorld/vmware_vm_data/UbuntuBio/Ubuntu.vmx"
 export VM_WORKING_DIR="/home/user/Documents/WorkingDir"
 export VM_USER="user"
 export VM_PASSWORD="password"

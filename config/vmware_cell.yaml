@@ -22,7 +22,7 @@ agent:
       Can you help me generate the workflow pipeline and write it to the {{working_dir}} directory so that it can be executed to solve the problem? 
       I've already provided you a **start.cppipe file that contains the initial pipeline. Output measurements should be saved in the measurements/ directory. If correctly saved, the measurements will be used to evaluate the pipeline's performance.
       Your task is to debug and make the necessary changes to the pipeline to ensure the running of the pipeline meets all the requirements specified in the <pr_description>. You should focus on image processing and analysis, and pay attention to the quality of the figures.
-      The task is completed when the pipeline evaluation has a score of at least 0.9.
+      The task is completed when the pipeline evaluation has a score of at least 0.9. 
       You need to be efficient in your debugging process. Take more time to check the intermediate results and make sure the pipeline works as expected. Be fast and efficient when you search for the bugs and fix them.
       You can only access cellprofiler via calling the run_cellprofiler tool.
 
@@ -108,7 +108,7 @@ agent:
   # Desktop agent configuration for GUI automation
   desktop_agent:
     platform: "ubuntu"
-    model: "claude-sonnet-4-5-20250929"
+    model: "claude-sonnet-4-6"
     max_tokens: 1500
     top_p: 0.9
     temperature: 0.5
@@ -183,7 +183,7 @@ agent:
     cost_limit: 20.0
     max_trajectory_length: 70
     model:
-      name: claude-sonnet-4-20250514
+      name: claude-sonnet-4-6
       per_instance_cost_limit: 50.0
       temperature: 0.0
       max_output_tokens: 500
